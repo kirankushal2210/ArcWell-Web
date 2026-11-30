@@ -21,7 +21,7 @@ and three pillar colours that only ever carry meaning in data. Quiet chrome, ric
 | `--strong` | #c6c3ba | `strong` | stronger borders |
 | `--text` | #1b1a17 | `ink` | primary text |
 | `--text-muted` | #67645c | `muted` | secondary text |
-| `--text-faint` | #98958c | `faint` | meta |
+| `--text-faint` | #6e6b62 | `faint` | meta (≥ 4.5:1 on bg, surface, card) |
 | `--brand` | #b9342b | `brand` | primary buttons, selection, the one number that matters |
 | `--brand-hover` / `--brand-press` | #a12c24 / #8c261f | `brandHover` / `brandPress` | states |
 | `--brand-ink` | #9e2c24 | `brandInk` | red text on light surfaces |
@@ -30,15 +30,27 @@ and three pillar colours that only ever carry meaning in data. Quiet chrome, ric
 | `--pillar-training` / `-nutrition` / `-recovery` | #b9342b / #2c7a4b / #3b5c9c | same | data only |
 | `--tint-brand` / `-success` / `-warning` / `-info` | #f9e9e6 / #e6f2ea / #f8efdc / #e9eef8 | `tint*` | pill backgrounds |
 | `--nav`, `--nav-raised`, `--nav-line` | #1d1c19, #2a2925, #34322d | `nav*` | dark sidebar |
-| `--nav-text`, `--nav-muted`, `--nav-faint` | #f3f1ec, #a9a59b, #77736a | `nav*` | sidebar text |
+| `--nav-text`, `--nav-muted`, `--nav-faint` | #f3f1ec, #a9a59b, #949086 | `nav*` | sidebar text |
 | `--focus` | = brand (light on the dark rail) | — | 2 px focus ring |
 
 ## Type
 
-Inter for text, JetBrains Mono for figures, dates and counts (tabular). Sizes (px/line):
-2xs 10/14 · xs 11/16 · sm 12/18 · base 13/20 · md 14/22 · lg 15/24 · xl 20/28 · 2xl 26/32 ·
-3xl 30/36 · 4xl 36/40. Weights 400/500/600. Headings tighten (−0.015 to −0.03 em); small text
-never does. Sentence case; no tracked capitals.
+Plus Jakarta Sans for text (chosen 2026-11-30 for a friendlier, easier read, like the rounded
+fonts in Trainerize and CoachEasy), JetBrains Mono for figures, dates and counts (tabular) — never
+for sentences. Sizes (px/line), readable first: 2xs 12/16 · xs 12/18 · sm 13/20 · base 15/22 ·
+md 16/24 · lg 17/26 · xl 21/28 · 2xl 26/32 · 3xl 30/38 · 4xl 36/42. Nothing renders below 12 px;
+body copy is 15 px. Weights 400/500/600. Headings tighten (−0.015 to −0.03 em); small text never
+does. Sentence case; no tracked capitals.
+
+## Usability rules (2026-11-30 redesign)
+
+- One red element per screen: the primary action. Selection in filters is dark (ink), not red.
+- **Tabs** (underlined, `components/controls.tsx`) switch sections of a screen; **Pills** (chips)
+  filter a list; **SectionNav** links the pages of one area (Plans). Never mix them up.
+- One **Dialog** (`components/controls.tsx`) for every pop-up.
+- Buttons are 40 px tall, 44 px on touch screens; keyboard hints (`Kbd`) hide on touch.
+- Navigation: Today · Clients · Check-ins · Plans (workouts, diet plans, library) · Messages ·
+  Business; Settings with the coach's name. Same names on the phone tab bar.
 
 ## Shape, spacing, motion
 
