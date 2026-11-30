@@ -4,15 +4,15 @@ import { LineChart } from "@/components/charts";
 import { Icon } from "@/components/icons";
 import { PrintButton } from "@/components/PrintButton";
 import { BrandMark } from "@/components/Sidebar";
-import { CLIENTS, COACH, MEASUREMENTS, PLANS } from "@/lib/data";
-import { journeyView, longDate, measurementChange, signed, weighInDates, weightChange } from "@/lib/domain";
+import { COACH, MEASUREMENTS, PLANS, findClient } from "@/lib/data";
+import { journeyView, longDate, measurementChange, signed, weighInDates, weightChange, isoLocal } from "@/lib/domain";
 
 export const metadata = { title: "Progress report — Arcwell" };
 
 /** A one-page progress report a coach can print or save as a PDF and send to the client. */
 export default async function ReportPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const client = CLIENTS.find((c) => c.id === id);
+  const client = findClient(id);
   if (!client) notFound();
 
   const journey = journeyView(client.journey);
@@ -22,7 +22,7 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
   const latest = client.weights[client.weights.length - 1];
   const measurements = MEASUREMENTS[client.id] ?? [];
   const plan = PLANS.find((p) => p.clientId === client.id);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = isoLocal(new Date());
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -113,7 +113,7 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
           <h2 className="mb-2 text-lg font-semibold">Training</h2>
           <p className="text-base text-muted">
             {plan && plan.status !== "none"
-              ? `Week ${plan.week} of ${plan.weeks}, ${plan.days.length} training days a week. Adherence over the last four weeks: ${client.adherence === null ? "not measured yet" : `${client.adherence}%`}.`
+              ? `Week ${plan.week} of ${plan.weeks}, ${plan.days.length} training days a week. Followed the plan over the last four weeks: ${client.adherence === null ? "not measured yet" : `${client.adherence}% of workouts`}.`
               : "No training plan yet."}
           </p>
           <p className="mt-4 text-base">{journey.next.text}.</p>

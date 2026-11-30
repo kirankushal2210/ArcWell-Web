@@ -145,7 +145,7 @@ export function JourneyDetail({ view, startKg, latestKg, targetKg }: { view: Jou
               </div>
             </>
           ) : (
-            <p className="tnum mt-4 font-mono text-sm">
+            <p className="tnum mt-4 text-sm">
               Week {view.week} of {current?.label.toLowerCase()}
             </p>
           )}

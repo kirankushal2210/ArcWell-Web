@@ -1,7 +1,9 @@
 // Pure helpers: sorting, filtering and the numbers the screens show. No React, no data fetching,
 // so these are the functions a unit test suite would cover first.
 
-import type { CheckIn, Client, ClientStatus, Food, FormerClient, Journey, JourneyStage, Lead, LeadStage, Message, Plan, PlanDay, Tier } from "./data";
+import type { CheckIn, Client, ClientStatus, CoachPage, ExtraQuestionKey, Food, FormerClient, Journey, JourneyStage, Lead, LeadStage, Message, PageSectionKey, Plan, PlanDay, Tier } from "./data";
+import type { IntakeAnswers } from "./data";
+import { DIET_LABEL, currentInjuries, foodConflict, injuryLabel, loadsInjury } from "./intake";
 
 export const STATUS_ORDER: Record<ClientStatus, number> = {
   active: 0,
@@ -277,7 +279,7 @@ export function recentActivity(checkIns: CheckIn[], messages: Message[], limit =
 
 export const JOURNEY_STAGES: { key: JourneyStage; label: string; hint: string }[] = [
   { key: "onboarding", label: "Onboarding", hint: "Plan, app and first check-in" },
-  { key: "transformation", label: "Transformation", hint: "The main block toward the goal" },
+  { key: "transformation", label: "Transformation", hint: "The main phase toward the goal" },
   { key: "maintenance", label: "Maintenance", hint: "Holding the result" },
   { key: "ongoing", label: "Ongoing coaching", hint: "Long-term, after the result" },
 ];
@@ -366,7 +368,7 @@ function nextFor(stage: JourneyStage, week: number, weeksLeft: number | null, j:
       return { text: "Build their first plan so the transformation can start", urgent: true };
     case "transformation":
       if (weeksLeft !== null && weeksLeft <= 3)
-        return { text: `Transformation ends in ${weeksLeft} ${weeksLeft === 1 ? "week" : "weeks"}. Plan their maintenance block now`, urgent: true };
+        return { text: `Transformation ends in ${weeksLeft} ${weeksLeft === 1 ? "week" : "weeks"}. Plan their maintenance phase now`, urgent: true };
       if (week === Math.ceil(j.transformationWeeks / 2))
         return { text: "Halfway through. A good week for progress photos and a review call", urgent: false };
       return { text: `Keep them logging. Maintenance is planned after week ${j.transformationWeeks}`, urgent: false };
@@ -387,7 +389,7 @@ function milestonesFor(j: Journey, starts: Record<JourneyStage, string | null>, 
   };
 
   push(starts.onboarding, "Enrolled through your link", "Onboarding began");
-  push(starts.transformation, "Transformation started", `${j.transformationWeeks}-week block`);
+  push(starts.transformation, "Transformation started", `${j.transformationWeeks}-week phase`);
   if (starts.transformation) push(addDays(starts.transformation, Math.round((j.transformationWeeks / 2) * 7)), "Halfway point", "Photos and a review call");
   push(starts.maintenance, "Transformation ends", "Maintenance begins");
   push(starts.ongoing, "Maintenance ends", "Ongoing coaching begins");
@@ -460,7 +462,7 @@ export function journeyFlag(v: JourneyView): string | null {
  * ISO date per weight, oldest first.
  */
 export function weighInDates(client: Client, today: Date = new Date()): string[] {
-  const last = client.lastCheckIn ?? today.toISOString().slice(0, 10);
+  const last = client.lastCheckIn ?? isoLocal(today);
   const n = client.weights.length;
   return client.weights.map((_, i) => addDays(last, -(n - 1 - i) * 7));
 }
@@ -502,7 +504,7 @@ export function nextDueDate(checkInDay: string, today: Date = new Date()): strin
   const d = new Date(today);
   const delta = ((target - d.getDay() + 7) % 7) || 7;
   d.setDate(d.getDate() + delta);
-  return d.toISOString().slice(0, 10);
+  return isoLocal(d);
 }
 
 export const QUICK_REPLIES = [
@@ -536,6 +538,15 @@ export function buildThreads(messages: InboxMessage[]): Thread[] {
       last: list[list.length - 1],
     }))
     .sort((a, b) => (b.last?.at ?? "").localeCompare(a.last?.at ?? "") || b.unread - a.unread);
+}
+
+/**
+ * Adds an empty conversation for a client who has no messages yet, so "Message Priya" from a
+ * profile always opens a thread. Once a message is sent the real thread takes its place.
+ */
+export function withEmptyThread(threads: Thread[], client: { id: string; name: string } | null): Thread[] {
+  if (!client || threads.some((t) => t.clientId === client.id)) return threads;
+  return [{ clientId: client.id, name: client.name, list: [], unread: 0, last: undefined }, ...threads];
 }
 
 /** Threads whose client name or any message text matches the search. */
@@ -574,6 +585,25 @@ export function broadcastAudience(clients: Client[], audience: Audience): Client
 export const formatBytes = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 export const formatSeconds = (s: number) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
 
+/** The largest photo or PDF a coach can attach to a message. */
+export const ATTACH_LIMIT_BYTES = 20 * 1024 * 1024;
+
+/**
+ * Whether a file can be attached, and as what. Returns the attachment kind, or the reason it
+ * can't be sent, written for the coach.
+ */
+export function checkAttachment(file: { type: string; size: number }): { ok: true; kind: "photo" | "pdf" } | { ok: false; reason: string } {
+  const kind = file.type === "application/pdf" ? "pdf" : file.type.startsWith("image/") ? "photo" : null;
+  if (!kind) return { ok: false, reason: "Only photos and PDFs can be attached." };
+  if (file.size === 0) return { ok: false, reason: "That file is empty." };
+  if (file.size > ATTACH_LIMIT_BYTES) return { ok: false, reason: `That file is ${formatBytes(file.size)}. Attachments can be up to ${formatBytes(ATTACH_LIMIT_BYTES)}.` };
+  return { ok: true, kind };
+}
+
+/** Whole-number percent of a transfer, clamped to 0–100; null when the total is unknown. */
+export const transferPct = (loaded: number, total: number): number | null =>
+  total > 0 ? Math.max(0, Math.min(100, Math.round((loaded / total) * 100))) : null;
+
 /* ------------------------------------------------------------------- plans */
 
 export type PlanFilter = "all" | "needs" | "active" | "ending";
@@ -582,7 +612,7 @@ export const PLAN_FILTER_LABELS: Record<PlanFilter, string> = { all: "Everyone",
 /** The one thing to do with a client's plan. */
 export function planNextAction(p: Plan): { label: string; urgent: boolean } {
   if (p.status === "none") return { label: "Build a plan", urgent: true };
-  if (p.status === "ending" || p.week >= p.weeks) return { label: "Start next block", urgent: true };
+  if (p.status === "ending" || p.week >= p.weeks) return { label: "Start the next phase", urgent: true };
   if (p.status === "draft") return { label: "Finish and send", urgent: false };
   return { label: "Continue", urgent: false };
 }
@@ -640,6 +670,33 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
 }
 
 /** A deep copy of a week, so edits never touch the source plan. */
+/** A saved plan as the last writer left it. `rev` goes up by one on every save. */
+export type SavedPlan = { rev: number; days: PlanDay[]; savedAt: string };
+
+/**
+ * Whether saving now would overwrite someone else's save. The editor remembers the revision it
+ * started from; if the latest saved revision is newer, another tab, device or assistant saved
+ * in between, and the coach must see the difference first.
+ */
+export function planConflict(baseRev: number, latest: SavedPlan | null, mine: PlanDay[]): { theirs: SavedPlan; changes: PlanChange[] } | null {
+  if (!latest || latest.rev <= baseRev) return null;
+  return { theirs: latest, changes: planDiff(latest.days, mine) };
+}
+
+/** Hours and minutes of a timestamp, as a coach in India reads them: "4:05 pm". */
+export const clockTime = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+
+/** Parses a stored saved plan, or null when it is missing or not the expected shape. */
+export function parseSavedPlan(raw: string | null): SavedPlan | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<SavedPlan>;
+    return typeof v.rev === "number" && Array.isArray(v.days) && typeof v.savedAt === "string" ? (v as SavedPlan) : null;
+  } catch {
+    return null;
+  }
+}
+
 export const cloneDays = (days: PlanDay[]): PlanDay[] => days.map((d) => ({ name: d.name, exercises: d.exercises.map((e) => ({ ...e })) }));
 
 /* ---------------------------------------------------------------- business */
@@ -762,6 +819,8 @@ export type DraftLine = {
   after: string;
   reason: string;
   exercise: string;
+  /** Set when the line adds or swaps a food rather than an exercise. */
+  foodId?: string;
 };
 
 export type DraftCheck = { label: string; ok: boolean; detail: string };
@@ -803,10 +862,49 @@ export function draftNextBlock(days: PlanDay[], library: LibEntry[]): DraftLine[
   return lines;
 }
 
-/** The checks every draft passes before a coach sees it. */
-export function validateDraft(lines: DraftLine[], days: PlanDay[], library: LibEntry[]): DraftCheck[] {
+/** Version of the drafting rules in draftNextBlock. Bump it whenever those rules change. */
+export const DRAFT_RULES_VERSION = "next-phase rules v1";
+
+/**
+ * What every draft records about how it was made. `model` and `costInr` stay null until
+ * drafting runs on the server; the screen shows a dash and says why rather than a guess.
+ */
+export type DraftRecord = { model: string | null; promptVersion: string; createdAt: string; costInr: number | null };
+
+/** Per-draft spend the assistant must stay under (Phase 13). */
+export const DRAFT_COST_LIMIT_INR = 1;
+
+/**
+ * "Respects the intake" (Phase 17): no added or changed line loads an area that hurts now, and
+ * any food a draft adds fits the client's diet type and allergies. Removing an exercise never
+ * fails it. Without intake answers there is nothing to check against, and the check says so.
+ */
+export function intakeDraftCheck(lines: DraftLine[], library: LibEntry[], answers: IntakeAnswers | null, foods: Food[] = []): DraftCheck {
+  const label = "Respects the intake";
+  if (!answers) return { label, ok: true, detail: "No intake yet, so nothing to check against. Ask the client to fill it in the app." };
+  const injuries = currentInjuries(answers);
+  const diet = answers.diet ? { type: answers.diet.type, allergies: answers.diet.allergies } : null;
+  const problems: string[] = [];
+  for (const l of lines) {
+    if (l.kind === "removed") continue;
+    if (l.foodId) {
+      const f = foods.find((x) => x.id === l.foodId);
+      const why = f ? foodConflict(f, diet) : null;
+      if (why) problems.push(why);
+      continue;
+    }
+    const hit = loadsInjury(l.exercise, library, injuries);
+    if (hit) problems.push(`${l.exercise} loads the ${injuryLabel(hit).toLowerCase()} (pain ${hit.pain}/10)`);
+  }
+  if (problems.length) return { label, ok: false, detail: [...new Set(problems)].join("; ") };
+  const kept = [injuries.length ? `works around ${injuries.map((i) => injuryLabel(i).toLowerCase()).join(", ")}` : "no current injuries", diet ? `${DIET_LABEL[diet.type].toLowerCase()} diet respected` : null].filter(Boolean);
+  return { label, ok: true, detail: `Checked against the latest answers: ${kept.join(", ")}` };
+}
+
+/** The checks every draft passes before a coach sees it. Pass the intake to add "Respects the intake". */
+export function validateDraft(lines: DraftLine[], days: PlanDay[], library: LibEntry[], intake?: { answers: IntakeAnswers | null; foods?: Food[] }): DraftCheck[] {
   const names = new Set(library.map((l) => l.name));
-  const outside = lines.filter((l) => !names.has(l.exercise));
+  const outside = lines.filter((l) => !l.foodId && !names.has(l.exercise));
   const setsPerDay = days.map((d) => d.exercises.reduce((n, e) => n + e.sets, 0) + lines.filter((l) => l.day === d.name && l.reason.startsWith("Progressive")).length);
   const maxSets = Math.max(0, ...setsPerDay);
   return [
@@ -814,5 +912,260 @@ export function validateDraft(lines: DraftLine[], days: PlanDay[], library: LibE
     { label: "Volume inside the limits", ok: maxSets <= 24, detail: `Busiest day: ${maxSets} working sets (limit 24)` },
     { label: "Training frequency", ok: days.length <= 6, detail: `${days.length} training days a week (limit 6)` },
     { label: "No medical advice", ok: true, detail: "No diagnosis, supplements or injury treatment in the draft" },
+    ...(intake ? [intakeDraftCheck(lines, library, intake.answers, intake.foods)] : []),
   ];
 }
+
+/* ------------------------------------------------------ coach page and applications */
+
+export const SECTION_LABELS: Record<PageSectionKey, string> = {
+  about: "About you",
+  results: "Results",
+  how: "How it works",
+  packages: "Packages",
+  faq: "Questions",
+};
+
+type Choice = { kind: "choice"; options: string[] };
+type Free = { kind: "number" | "text" | "long" };
+export type QuestionSpec = { label: string; hint?: string } & (Choice | Free);
+
+/** The optional questions a coach can switch on. Labels are written for the applicant. */
+export const EXTRA_QUESTIONS: Record<ExtraQuestionKey, QuestionSpec> = {
+  weight: { label: "Current weight (kg)", kind: "number" },
+  experience: { label: "Training experience", kind: "choice", options: ["New to training", "Less than a year", "1–3 years", "More than 3 years"] },
+  diet: { label: "What do you eat?", kind: "choice", options: ["Vegetarian", "Eggetarian", "Non-vegetarian", "Jain", "Vegan"] },
+  budget: { label: "Monthly budget for coaching", kind: "choice", options: ["Under ₹2,000", "₹2,000–4,000", "₹4,000–7,000", "Above ₹7,000"] },
+  start: { label: "When would you like to start?", kind: "choice", options: ["This week", "Within a month", "Just exploring"] },
+  why: { label: "Why now?", hint: "What made you look for a coach today?", kind: "long" },
+};
+
+/** The questions every application asks. Email is optional: most applicants reply on WhatsApp. */
+export const FIXED_QUESTIONS = ["name", "phone", "email", "age", "city", "goal"] as const;
+export type FixedQuestionKey = (typeof FIXED_QUESTIONS)[number];
+export type Answers = Partial<Record<FixedQuestionKey | ExtraQuestionKey, string>>;
+
+/** Where a visit came from, read from the link's `src`; the coach copies one link per place. */
+export const LINK_SOURCES: { key: string; label: string }[] = [
+  { key: "instagram", label: "Instagram" },
+  { key: "reel", label: "Instagram reel" },
+  { key: "ad", label: "Instagram ad" },
+  { key: "whatsapp", label: "WhatsApp" },
+  { key: "youtube", label: "YouTube" },
+  { key: "referral", label: "Referral" },
+];
+
+export const sourceFromQuery = (src: string | undefined | null): string =>
+  LINK_SOURCES.find((s) => s.key === (src ?? "").trim().toLowerCase())?.label ?? "Coach page";
+
+/** The address of the coach page, with the source tag when there is one. */
+export const coachPageLink = (origin: string, handle: string, sourceKey?: string) => `${origin}/c/${handle}${sourceKey ? `?src=${sourceKey}` : ""}`;
+
+/** Sections in the coach's order, without the hidden ones. */
+export const visibleSections = (page: CoachPage): PageSectionKey[] => page.sections.filter((s) => s.shown).map((s) => s.key);
+
+/** Moves a section one place up or down; the ends stay put. */
+export function moveSection(page: CoachPage, key: PageSectionKey, by: -1 | 1): CoachPage {
+  const i = page.sections.findIndex((s) => s.key === key);
+  const j = i + by;
+  if (i < 0 || j < 0 || j >= page.sections.length) return page;
+  const sections = [...page.sections];
+  [sections[i], sections[j]] = [sections[j] as CoachPage["sections"][number], sections[i] as CoachPage["sections"][number]];
+  return { ...page, sections };
+}
+
+/** An Indian mobile number: 10 digits starting 6–9, with or without +91 / 0 in front. */
+export const validIndianMobile = (s: string) => /^(?:\+?91|0)?[6-9]\d{9}$/.test(s.replace(/[\s-]/g, ""));
+const validEmail = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());
+
+/** Field-level problems with an application, written for the applicant. Empty means it can be sent. */
+export function validateApplication(a: Answers, page: CoachPage): Partial<Record<keyof Answers, string>> {
+  const e: Partial<Record<keyof Answers, string>> = {};
+  const v = (k: keyof Answers) => (a[k] ?? "").trim();
+  if (!v("name")) e.name = "Please add your name.";
+  if (!v("phone")) e.phone = "Please add your WhatsApp number.";
+  else if (!validIndianMobile(v("phone"))) e.phone = "Enter a 10-digit mobile number, like 98765 43210.";
+  if (v("email") && !validEmail(v("email"))) e.email = "That email doesn't look right.";
+  const age = Number(v("age"));
+  if (!v("age")) e.age = "Please add your age.";
+  else if (!Number.isInteger(age) || age < 14 || age > 90) e.age = "Enter an age between 14 and 90.";
+  if (!v("city")) e.city = "Please add your city.";
+  if (!v("goal")) e.goal = "Tell your coach what you want to achieve.";
+  for (const q of page.questions) {
+    if (!q.on) continue;
+    const val = v(q.key);
+    if (q.required && !val) e[q.key] = "Please answer this one.";
+    else if (q.key === "weight" && val && !(Number(val) >= 25 && Number(val) <= 300)) e.weight = "Enter your weight in kg, between 25 and 300.";
+  }
+  return e;
+}
+
+/** An application as it waits to be picked up by the leads board. */
+export type Application = { id: string; at: string; source: string; answers: Answers };
+
+/**
+ * A new lead from an application: stage New, follow-up tomorrow, every answer kept in its
+ * history so nothing the applicant wrote is lost when the lead converts.
+ */
+export function applicationToLead(app: Application, page: CoachPage): Lead {
+  const date = localIsoDate(app.at);
+  const due = new Date(`${date}T00:00:00`);
+  due.setDate(due.getDate() + 1);
+  const dueIso = localIsoDate(due.toISOString());
+  const a = app.answers;
+  const extras = page.questions
+    .filter((q) => q.on && a[q.key])
+    .map((q) => `${EXTRA_QUESTIONS[q.key].label}: ${a[q.key]}`);
+  const contact = [a.phone, a.email].filter(Boolean).join(" · ");
+  return {
+    id: `app-${app.id}`,
+    name: (a.name ?? "").trim(),
+    source: app.source,
+    stage: "New",
+    due: dueIso,
+    goal: (a.goal ?? "").trim(),
+    history: [
+      { date, text: `Applied through your coach page (${app.source}). ${contact}. Age ${a.age}, ${a.city}.` },
+      ...(extras.length ? [{ date, text: extras.join(" · ") }] : []),
+    ],
+  };
+}
+
+/** Browser key where applications wait until the backend stores them. */
+export const APPLICATIONS_KEY = "arcwell.applications";
+
+/** Stored applications, or none when missing or malformed. */
+export function parseApplications(raw: string | null): Application[] {
+  if (!raw) return [];
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return Array.isArray(v) ? v.filter((x): x is Application => !!x && typeof x === "object" && typeof (x as Application).id === "string" && typeof (x as Application).at === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Leads with applications added, newest first among the new ones, never duplicated. */
+export function mergeApplications(leads: Lead[], apps: Application[], page: CoachPage): Lead[] {
+  const have = new Set(leads.map((l) => l.id));
+  const fresh = apps
+    .map((a) => applicationToLead(a, page))
+    .filter((l) => !have.has(l.id))
+    .reverse();
+  return [...fresh, ...leads];
+}
+
+/** Text typed one item per line, as a list without blank lines. */
+export const linesToList = (s: string): string[] => s.split("\n").map((l) => l.trim()).filter(Boolean);
+
+/** The calendar date of a timestamp where the reader is (not UTC), as yyyy-mm-dd. */
+export function localIsoDate(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Clients whose name, goal or email matches, names starting with the query first. */
+export function searchClients<T extends { name: string; goal: string; email: string }>(clients: T[], query: string, limit = 6): T[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const starts = (c: T) => c.name.toLowerCase().split(/\s+/).some((w) => w.startsWith(q));
+  return clients
+    .filter((c) => c.name.toLowerCase().includes(q) || c.goal.toLowerCase().includes(q) || c.email.toLowerCase().includes(q))
+    .sort((a, b) => Number(starts(b)) - Number(starts(a)) || a.name.localeCompare(b.name))
+    .slice(0, limit);
+}
+
+/* ----------------------------------------------------------------- today */
+
+export type TaskKind = "checkin" | "slipping" | "message" | "renewal" | "plan" | "lead";
+
+/** One thing to do today, with the one button that does it. */
+export type TodayTask = {
+  id: string;
+  kind: TaskKind;
+  name: string;
+  clientId?: string;
+  title: string;
+  detail?: string;
+  action: { label: string; href: string };
+};
+
+const TASK_ORDER: Record<TaskKind, number> = { checkin: 0, slipping: 1, message: 2, renewal: 3, plan: 4, lead: 5 };
+
+/**
+ * Everything that needs the coach today, as one list in the order to do it: check-ins waiting
+ * (oldest first), clients slipping, unread messages, renewals this week, clients with no plan,
+ * then lead follow-ups. Each client appears once, under their most pressing task.
+ */
+export function todayTasks(input: { clients: Client[]; checkIns: CheckIn[]; plans: Plan[]; leads: Lead[] }, today: Date = new Date()): TodayTask[] {
+  const tasks: TodayTask[] = [];
+  const seen = new Set<string>();
+  const add = (t: TodayTask) => {
+    if (t.clientId && seen.has(t.clientId)) return;
+    if (t.clientId) seen.add(t.clientId);
+    tasks.push(t);
+  };
+  const byId = new Map(input.clients.map((c) => [c.id, c]));
+
+  [...input.checkIns]
+    .filter((k) => !k.reviewed)
+    .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt))
+    .forEach((k) =>
+      add({
+        id: `ci-${k.id}`,
+        kind: "checkin",
+        name: k.clientName,
+        clientId: k.clientId,
+        title: `Week ${k.week} check-in to review`,
+        detail: [relativeDay(k.submittedAt), k.photos ? `${k.photos} ${k.photos === 1 ? "photo" : "photos"}` : null, byId.get(k.clientId)?.attention].filter(Boolean).join(" · "),
+        action: { label: "Review", href: "/coach/check-ins" },
+      }),
+    );
+
+  for (const c of input.clients) {
+    if (c.attention && !/check-in/i.test(c.attention)) {
+      add({ id: `sl-${c.id}`, kind: "slipping", name: c.name, clientId: c.id, title: c.attention, detail: c.adherence !== null ? `Followed ${c.adherence}% of planned workouts` : undefined, action: { label: "Open", href: `/coach/clients/${c.id}` } });
+    } else if (c.adherence !== null && c.adherence < 60) {
+      add({ id: `sl-${c.id}`, kind: "slipping", name: c.name, clientId: c.id, title: "Falling behind on workouts", detail: `Followed ${c.adherence}% of planned workouts`, action: { label: "Open", href: `/coach/clients/${c.id}` } });
+    }
+  }
+  for (const c of input.clients) {
+    if (c.unread > 0) add({ id: `ms-${c.id}`, kind: "message", name: c.name, clientId: c.id, title: `${c.unread} unread ${c.unread === 1 ? "message" : "messages"}`, action: { label: "Reply", href: "/coach/messages" } });
+  }
+  for (const c of input.clients) {
+    const d = daysUntil(c.nextRenewal, today);
+    if (d !== null && d >= 0 && d <= 7) {
+      add({ id: `rn-${c.id}`, kind: "renewal", name: c.name, clientId: c.id, title: d === 0 ? "Renews today" : `Renews in ${d} ${d === 1 ? "day" : "days"}`, detail: c.feeInr ? inr(c.feeInr) : "No fee recorded", action: { label: "Request payment", href: "/coach/business?tab=money" } });
+    }
+  }
+  for (const p of input.plans) {
+    if (p.status === "none") add({ id: `pl-${p.clientId}`, kind: "plan", name: p.clientName, clientId: p.clientId, title: "Needs a first workout plan", action: { label: "Build plan", href: "/coach/plans" } });
+  }
+  for (const l of input.leads) {
+    const d = daysUntil(l.due, today);
+    if (l.stage !== "Converted" && l.stage !== "Lost" && d !== null && d <= 0) {
+      add({ id: `ld-${l.id}`, kind: "lead", name: l.name, title: d < 0 ? "Follow-up overdue" : "Follow up today", detail: `${l.stage} · from ${l.source}`, action: { label: "Follow up", href: "/coach/business?tab=leads" } });
+    }
+  }
+  return tasks.sort((a, b) => TASK_ORDER[a.kind] - TASK_ORDER[b.kind]);
+}
+
+/* ----------------------------------------------------------- setup checklist */
+
+/** Cookie holding Today's setup checklist, so the server draws it right the first time. */
+export const SETUP_COOKIE = "arcwell_setup";
+export type SetupState = { done: string[]; hidden: boolean };
+
+/** The checklist state from its cookie value; a fresh start when missing or unreadable. */
+export function parseSetupState(raw: string | undefined | null): SetupState {
+  if (!raw) return { done: [], hidden: false };
+  try {
+    const v = JSON.parse(decodeURIComponent(raw)) as Partial<SetupState>;
+    return { done: Array.isArray(v.done) ? v.done.filter((d): d is string => typeof d === "string") : [], hidden: v.hidden === true };
+  } catch {
+    return { done: [], hidden: false };
+  }
+}
+
+/** A Date as the reader's calendar date, yyyy-mm-dd. Use this for "today", never toISOString(). */
+export const isoLocal = (d: Date): string => localIsoDate(d.toISOString());

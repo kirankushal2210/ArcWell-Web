@@ -1,8 +1,12 @@
 import type { Config } from "tailwindcss";
+import defaultTheme from "tailwindcss/defaultTheme";
+import { WIDE_PX } from "./lib/breakpoints";
 
 const config: Config = {
   content: ["./app/**/*.{ts,tsx}", "./components/**/*.{ts,tsx}"],
   theme: {
+    // `lg` is the wide-shell breakpoint, shared with lib/breakpoints.ts.
+    screens: { ...defaultTheme.screens, lg: `${WIDE_PX}px` },
     extend: {
       colors: {
         bg: "var(--bg)",
@@ -39,7 +43,7 @@ const config: Config = {
         tintInfo: "var(--tint-info)",
       },
       fontFamily: {
-        sans: ["var(--font-sans)", "Inter", "system-ui", "-apple-system", "Segoe UI", "Roboto", "sans-serif"],
+        sans: ["var(--font-sans)", "Plus Jakarta Sans", "system-ui", "-apple-system", "Segoe UI", "Roboto", "sans-serif"],
         mono: ["var(--font-mono)", "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
       },
       boxShadow: {
@@ -47,16 +51,18 @@ const config: Config = {
         md: "var(--shadow-md)",
       },
       fontSize: {
-        "2xs": ["10px", { lineHeight: "14px" }],
-        xs: ["11px", { lineHeight: "16px" }],
-        sm: ["12px", { lineHeight: "18px" }],
-        base: ["13px", { lineHeight: "20px" }],
-        md: ["14px", { lineHeight: "22px" }],
-        lg: ["15px", { lineHeight: "24px" }],
-        xl: ["20px", { lineHeight: "28px" }],
+        // Readable first (2026-11-30 redesign): body copy is 15 px and nothing is under 12 px.
+        // 2xs and xs are both 12 px so older labels can't shrink below the floor.
+        "2xs": ["12px", { lineHeight: "16px" }],
+        xs: ["12px", { lineHeight: "18px" }],
+        sm: ["13px", { lineHeight: "20px" }],
+        base: ["15px", { lineHeight: "22px" }],
+        md: ["16px", { lineHeight: "24px" }],
+        lg: ["17px", { lineHeight: "26px" }],
+        xl: ["21px", { lineHeight: "28px" }],
         "2xl": ["26px", { lineHeight: "32px" }],
-        "3xl": ["30px", { lineHeight: "36px" }],
-        "4xl": ["36px", { lineHeight: "40px" }],
+        "3xl": ["30px", { lineHeight: "38px" }],
+        "4xl": ["36px", { lineHeight: "42px" }],
       },
       borderRadius: {
         sm: "6px",

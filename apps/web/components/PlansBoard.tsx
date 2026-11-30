@@ -4,17 +4,27 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Plan, PlanDay, PlanTemplate } from "@/lib/data";
 import {
   PLAN_FILTER_LABELS,
+  clockTime,
   cloneDays,
   moveItem,
+  parseSavedPlan,
+  planConflict,
   planDiff,
   planNextAction,
   sortPlans,
+  type PlanChange,
   type PlanFilter,
+  type SavedPlan,
 } from "@/lib/domain";
 import { parseExerciseLines } from "@/lib/onboarding";
 import { Avatar, Button, Card, Empty, Pills, inputClass } from "./ui";
 import { Icon } from "./icons";
 import { useOnline, useUnsavedGuard } from "./hooks";
+import { Dialog } from "./controls";
+import { DownloadPdfButton } from "./PlanPrint";
+import { PLAN_PRINT_KEY, PLAN_SAVED_KEY } from "@/lib/print";
+import { clashWarning, injuryClashes, type BuilderIntake } from "@/lib/intake";
+import { IntakeLine } from "./IntakeLine";
 
 type LibraryItem = { name: string; muscle: string; equipment: string; demo: boolean };
 
@@ -26,6 +36,7 @@ const STATUS: Record<Plan["status"], { label: string; pill: string }> = {
 };
 
 const DRAFT_KEY = (id: string) => `arcwell.plan-draft.${id}`;
+const SAVED_KEY = PLAN_SAVED_KEY;
 const same = (a: PlanDay[], b: PlanDay[]) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
@@ -33,11 +44,27 @@ const same = (a: PlanDay[], b: PlanDay[]) => JSON.stringify(a) === JSON.stringif
  * builder edits a week as day columns. Edits autosave as a draft in this browser and only
  * count once saved; a saved plan is what the client sees in the Arcwell app.
  */
-export function PlansBoard({ plans, templates, library }: { plans: Plan[]; templates: PlanTemplate[]; library: LibraryItem[] }) {
+export function PlansBoard({
+  plans,
+  templates,
+  library,
+  initialClientId,
+  intakes = {},
+}: {
+  /** Each client's intake, boiled down for the header. Missing when they haven't filled it. */
+  intakes?: Record<string, BuilderIntake | null>;
+  plans: Plan[];
+  templates: PlanTemplate[];
+  library: LibraryItem[];
+  /** Opens this client's plan first, e.g. from "Edit plan" on a client profile. */
+  initialClientId?: string;
+}) {
   const online = useOnline();
   const [filter, setFilter] = useState<PlanFilter>("all");
   const list = useMemo(() => sortPlans(plans, filter), [plans, filter]);
-  const [openId, setOpenId] = useState<string | null>(list[0]?.clientId ?? null);
+  const [openId, setOpenId] = useState<string | null>(
+    plans.some((p) => p.clientId === initialClientId) ? (initialClientId as string) : list[0]?.clientId ?? null,
+  );
   const [saved, setSaved] = useState<Record<string, PlanDay[]>>(() =>
     Object.fromEntries(plans.map((p) => [p.clientId, p.status === "none" ? [] : cloneDays(p.days)])),
   );
@@ -79,24 +106,101 @@ export function PlansBoard({ plans, templates, library }: { plans: Plan[]; templ
     }
   };
 
-  const save = () => {
+  // Saved plans are shared between this browser's tabs, standing in for the server, so the
+  // same plan open twice shows a real conflict. Each client's revision is what this tab last
+  // loaded or saved.
+  const [revs, setRevs] = useState<Record<string, number>>({});
+  const [conflict, setConflict] = useState<{ clientId: string; theirs: SavedPlan; changes: PlanChange[] } | null>(null);
+  const live = useRef({ drafts, saved, openId });
+  live.current = { drafts, saved, openId };
+
+  const clearDraft = (clientId: string) => {
+    setDrafts((d) => {
+      const n = { ...d };
+      delete n[clientId];
+      return n;
+    });
+    try {
+      window.sessionStorage.removeItem(DRAFT_KEY(clientId));
+    } catch {
+      // See above.
+    }
+  };
+
+  /** Takes on a plan saved elsewhere as this tab's saved version. */
+  const adopt = (clientId: string, plan: SavedPlan) => {
+    setSaved((s) => ({ ...s, [clientId]: cloneDays(plan.days) }));
+    setRevs((r) => ({ ...r, [clientId]: plan.rev }));
+  };
+
+  useEffect(() => {
+    const read = (clientId: string) => {
+      try {
+        return parseSavedPlan(window.localStorage.getItem(SAVED_KEY(clientId)));
+      } catch {
+        return null;
+      }
+    };
+    for (const p of plans) {
+      const s = read(p.clientId);
+      if (s) adopt(p.clientId, s);
+    }
+    // A save in another tab updates this one, unless this tab has unsaved edits to that plan;
+    // those meet the conflict check when they are saved.
+    const onStorage = (e: StorageEvent) => {
+      const clientId = plans.find((p) => e.key === SAVED_KEY(p.clientId))?.clientId;
+      if (!clientId) return;
+      const s = parseSavedPlan(e.newValue);
+      const { drafts: d, saved: sv, openId: o } = live.current;
+      const editing = d[clientId] && !same(d[clientId] as PlanDay[], sv[clientId] ?? []);
+      if (!s || editing) return;
+      adopt(clientId, s);
+      if (clientId === o) setStatus({ kind: "info", text: "This plan was just saved in another tab. You're seeing that version." });
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Saves the open plan. Unless `overwrite`, a newer save elsewhere is shown first. */
+  const save = (overwrite = false) => {
     if (!open) return;
     if (!online) {
       setStatus({ kind: "failed", text: "Couldn't save: you're offline. Your edits are kept here; save again when you're back online." });
       return;
     }
-    setSaved((s) => ({ ...s, [open.clientId]: cloneDays(days) }));
-    setDrafts((d) => {
-      const n = { ...d };
-      delete n[open.clientId];
-      return n;
-    });
+    let latest: SavedPlan | null = null;
     try {
-      window.sessionStorage.removeItem(DRAFT_KEY(open.clientId));
+      latest = parseSavedPlan(window.localStorage.getItem(SAVED_KEY(open.clientId)));
     } catch {
-      // See above.
+      // Without storage there is nothing to conflict with.
     }
+    const baseRev = revs[open.clientId] ?? 0;
+    const found = planConflict(baseRev, latest, days);
+    if (found && !overwrite) {
+      setConflict({ clientId: open.clientId, ...found });
+      setStatus(null);
+      return;
+    }
+    const next: SavedPlan = { rev: Math.max(baseRev, latest?.rev ?? 0) + 1, days: cloneDays(days), savedAt: new Date().toISOString() };
+    try {
+      window.localStorage.setItem(SAVED_KEY(open.clientId), JSON.stringify(next));
+    } catch {
+      // The save still holds in this tab.
+    }
+    adopt(open.clientId, next);
+    clearDraft(open.clientId);
+    setConflict(null);
     setStatus({ kind: "saved", text: `Saved. This week now shows in ${open.clientName.split(" ")[0]}'s Arcwell app.` });
+  };
+
+  /** Drops this tab's edits and takes the version saved elsewhere. */
+  const takeTheirs = () => {
+    if (!conflict) return;
+    adopt(conflict.clientId, conflict.theirs);
+    clearDraft(conflict.clientId);
+    setConflict(null);
+    setStatus({ kind: "info", text: "Your edits were discarded. You're seeing the version saved in the other tab." });
   };
 
   const diff = useMemo(() => planDiff(base, days), [base, days]);
@@ -155,8 +259,13 @@ export function PlansBoard({ plans, templates, library }: { plans: Plan[]; templ
             <div className="min-w-0 flex-1">
               <p className="text-xl font-semibold tracking-[-0.015em]">{open.clientName}</p>
               <p className="tnum font-mono text-sm text-muted">
-                {days.length === 0 ? "No block yet" : `Week ${week} of ${open.weeks} · ${days.length} days · ${exerciseTotal} exercises`}
+                {days.length === 0 ? "No phase yet" : `Week ${week} of ${open.weeks} · ${days.length} days · ${exerciseTotal} exercises`}
               </p>
+              <IntakeLine
+                clientId={open.clientId}
+                info={intakes[open.clientId] ?? null}
+                warning={clashWarning(injuryClashes(days, library, intakes[open.clientId]?.injuries ?? []))}
+              />
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <span className={`text-sm ${dirty ? "font-medium text-warning" : "text-muted"}`} role="status">
@@ -165,26 +274,38 @@ export function PlansBoard({ plans, templates, library }: { plans: Plan[]; templ
               {days.length > 0 ? (
                 <>
                   <Button variant="secondary" onClick={() => setShowDiff((v) => !v)} disabled={!dirty}>
-                    {showDiff ? "Hide changes" : `Changes${dirty ? ` (${diff.length})` : ""}`}
+                    {showDiff ? "Hide what changed" : `What changed${dirty ? ` (${diff.length})` : ""}`}
                   </Button>
                   <Button variant="secondary" onClick={() => setCloneOpen(true)}>
-                    Clone to…
+                    Copy to another client…
                   </Button>
-                  {planNextAction(open).label === "Start next block" ? (
+                  {planNextAction(open).label === "Start the next phase" ? (
                     <Button
                       variant="secondary"
                       onClick={() => {
                         setDays(cloneDays(days));
                         setWeekOverride((w) => ({ ...w, [open.clientId]: 1 }));
-                        setStatus({ kind: "info", text: "Next block started from this one at week 1. Adjust it, then save." });
+                        setStatus({ kind: "info", text: "The next phase starts from this one at week 1. Adjust it, then save." });
                       }}
                     >
-                      Start next block
+                      Start the next phase
                     </Button>
                   ) : null}
                 </>
               ) : null}
-              <Button onClick={save} disabled={!dirty}>
+              <DownloadPdfButton
+                href={`/coach/plans/${open.clientId}/print`}
+                disabledReason={exerciseTotal === 0 ? "Add at least one exercise to download this plan as a PDF." : undefined}
+                onPrepare={() => {
+                  // The print tab gets exactly what is on screen, and whether it is saved yet.
+                  try {
+                    window.sessionStorage.setItem(PLAN_PRINT_KEY(open.clientId), JSON.stringify({ days, week, unsaved: dirty }));
+                  } catch {
+                    // Without storage the print tab shows the saved plan.
+                  }
+                }}
+              />
+              <Button onClick={() => save()} disabled={!dirty}>
                 Save plan
               </Button>
             </div>
@@ -199,11 +320,33 @@ export function PlansBoard({ plans, templates, library }: { plans: Plan[]; templ
             >
               <span>{status.text}</span>
               {status.kind === "failed" ? (
-                <Button variant="secondary" onClick={save} className="py-1">
+                <Button variant="secondary" onClick={() => save()} className="py-1">
                   Retry
                 </Button>
               ) : null}
             </p>
+          ) : null}
+
+          {conflict && conflict.clientId === open.clientId ? (
+            <div className="rounded-xl border border-warning bg-card p-5 shadow-sm" role="alert" aria-labelledby="conflict-title">
+              <h2 id="conflict-title" className="text-md font-semibold">
+                This plan was saved somewhere else
+              </h2>
+              <p className="mt-1 text-base text-muted">
+                Someone saved {open.clientName.split(" ")[0]}&apos;s plan in another tab at <span className="tnum font-mono">{clockTime(conflict.theirs.savedAt)}</span>, after you started
+                editing. Saving yours would make these changes to that version:
+              </p>
+              <ChangeList changes={conflict.changes} />
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Button onClick={() => save(true)}>Save mine anyway</Button>
+                <Button variant="secondary" onClick={takeTheirs}>
+                  Use their version
+                </Button>
+                <Button variant="quiet" onClick={() => setConflict(null)}>
+                  Keep editing
+                </Button>
+              </div>
+            </div>
           ) : null}
 
           {showDiff && dirty ? <DiffPanel changes={diff} /> : null}
@@ -241,7 +384,7 @@ export function PlansBoard({ plans, templates, library }: { plans: Plan[]; templ
                 </div>
               </div>
               <p className="text-sm text-muted">
-                Drag rows to reorder, or focus a row and press Alt+↑ or Alt+↓. Type “Bench press 3x8-10 90s”, paste rows from a sheet, or add from the library.
+                Drag rows to change the order. Type “Bench press 3x8-10 90s”, paste rows from a sheet, or add from the library.
               </p>
             </>
           )}
@@ -316,7 +459,7 @@ function DayColumn({
         />
         <span className="tnum font-mono text-xs text-muted">{day.exercises.length}</span>
         {canRemove ? (
-          <button type="button" onClick={onRemove} aria-label={`Remove ${day.name}`} className="grid h-7 w-7 place-items-center rounded-md text-faint hover:bg-surface hover:text-ink">
+          <button type="button" onClick={onRemove} aria-label={`Remove ${day.name}`} className="-my-2 grid h-10 w-10 shrink-0 place-items-center rounded-md text-faint hover:bg-surface hover:text-ink">
             <Icon name="close" size={14} />
           </button>
         ) : null}
@@ -372,7 +515,7 @@ function DayColumn({
                   </svg>
                 </span>
                 <span className="min-w-0 flex-1 truncate text-base font-medium">{e.name}</span>
-                <button type="button" onClick={() => onChange({ ...day, exercises: day.exercises.filter((_, k) => k !== i) })} aria-label={`Remove ${e.name}`} className="grid h-6 w-6 place-items-center rounded-md text-faint opacity-0 transition-opacity duration-[120ms] ease-quiet hover:bg-surface hover:text-ink focus:opacity-100 group-hover:opacity-100">
+                <button type="button" onClick={() => onChange({ ...day, exercises: day.exercises.filter((_, k) => k !== i) })} aria-label={`Remove ${e.name}`} className="-my-2 grid h-10 w-10 shrink-0 place-items-center rounded-md text-faint transition-opacity duration-[120ms] ease-quiet hover:bg-surface hover:text-ink focus:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 [@media(hover:hover)]:group-focus-within:opacity-100">
                   <Icon name="close" size={13} />
                 </button>
               </div>
@@ -413,11 +556,11 @@ function DayColumn({
           aria-describedby={errors.length ? `${id}-errors` : undefined}
           className={`${inputClass} h-9 min-w-0`}
         />
-        <Button variant="secondary" type="submit" className="px-2.5">
+        <Button variant="secondary" type="submit" className="w-10 shrink-0 px-0">
           <Icon name="plus" size={14} />
           <span className="sr-only">Add</span>
         </Button>
-        <Button variant="secondary" onClick={() => setPicker(true)} className="px-2.5">
+        <Button variant="secondary" onClick={() => setPicker(true)} className="w-10 shrink-0 px-0">
           <Icon name="dumbbell" size={14} />
           <span className="sr-only">Add from library</span>
         </Button>
@@ -516,47 +659,34 @@ function StartOptions({
   );
 }
 
-function DiffPanel({ changes }: { changes: ReturnType<typeof planDiff> }) {
-  const tone = { added: "bg-tintSuccess text-success", removed: "bg-tintBrand text-brandInk", changed: "bg-tintWarning text-warning" } as const;
+function DiffPanel({ changes }: { changes: PlanChange[] }) {
   return (
     <Card>
       <h2 className="text-md font-semibold">Changes since the last save</h2>
       <p className="text-sm text-muted">Use this to explain the update to your client.</p>
-      {changes.length === 0 ? (
-        <p className="mt-3 text-base text-muted">No changes.</p>
-      ) : (
-        <ul className="mt-3 divide-y divide-line">
-          {changes.map((c, i) => (
-            <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-base">
-              <span className={`rounded-full px-2 py-0.5 text-xs font-medium capitalize ${tone[c.kind]}`}>{c.kind}</span>
-              <span className="text-muted">{c.day}</span>
-              <span className="font-medium">{c.name}</span>
-              <span className="tnum font-mono text-sm text-muted">{c.detail}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ChangeList changes={changes} />
     </Card>
   );
 }
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLElement>("input, select, button")?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+const CHANGE_TONE = { added: "bg-tintSuccess text-success", removed: "bg-tintBrand text-brandInk", changed: "bg-tintWarning text-warning" } as const;
+
+function ChangeList({ changes }: { changes: PlanChange[] }) {
+  if (changes.length === 0) return <p className="mt-3 text-base text-muted">No changes.</p>;
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-[color-mix(in_srgb,var(--text)_50%,transparent)] p-6" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
-      <div ref={ref} className="w-full max-w-md rounded-xl border border-line bg-card p-5 shadow-md" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-3 text-lg font-semibold">{title}</h2>
-        {children}
-      </div>
-    </div>
+    <ul className="mt-3 divide-y divide-line">
+      {changes.map((c, i) => (
+        <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-base">
+          <span className={`rounded-full px-2 py-0.5 text-xs font-medium capitalize ${CHANGE_TONE[c.kind]}`}>{c.kind}</span>
+          <span className="text-muted">{c.day}</span>
+          <span className="font-medium">{c.name}</span>
+          <span className="tnum font-mono text-sm text-muted">{c.detail}</span>
+        </li>
+      ))}
+    </ul>
   );
 }
+
 
 function LibraryPicker({ library, dayName, onClose, onPick }: { library: LibraryItem[]; dayName: string; onClose: () => void; onPick: (names: string[]) => void }) {
   const [q, setQ] = useState("");

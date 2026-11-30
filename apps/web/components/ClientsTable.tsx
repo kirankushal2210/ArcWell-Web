@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import type { Client, JourneyStage } from "@/lib/data";
 import {
@@ -19,8 +19,9 @@ import {
   type SortDir,
   type SortKey,
 } from "@/lib/domain";
-import { AdherenceMeter, Avatar, Empty, Kbd, Pills, StatusBadge, buttonClass } from "./ui";
+import { AdherenceMeter, Avatar, Empty, Kbd, Pills, StatusBadge, buttonClass, inputClass } from "./ui";
 import { Icon, type IconName } from "./icons";
+import { useWide } from "./hooks";
 
 const ROW_H = 60;
 const OVERSCAN = 8;
@@ -29,7 +30,7 @@ const COLUMNS: { key: SortKey | null; label: string; className: string }[] = [
   { key: "name", label: "Client", className: "flex-1 min-w-[200px]" },
   { key: null, label: "Stage", className: "w-[132px]" },
   { key: "status", label: "Status", className: "w-[104px]" },
-  { key: "adherence", label: "Adherence", className: "w-[140px]" },
+  { key: "adherence", label: "Followed plan", className: "w-[140px]" },
   { key: null, label: "Last check-in", className: "w-[112px]" },
   { key: "renewal", label: "Renewal", className: "w-[104px]" },
   { key: null, label: "Next step", className: "flex-1 min-w-[180px]" },
@@ -52,6 +53,16 @@ const STEP_STYLE = {
   calm: { dot: "bg-success", text: "text-faint" },
 } as const;
 
+/** Sorting on phones, where there are no column headers to tap. */
+const PHONE_SORTS: { value: `${SortKey}:${SortDir}`; label: string }[] = [
+  { value: "adherence:asc", label: "Followed plan, lowest first" },
+  { value: "adherence:desc", label: "Followed plan, highest first" },
+  { value: "renewal:asc", label: "Renewal, soonest first" },
+  { value: "name:asc", label: "Name, A to Z" },
+  { value: "name:desc", label: "Name, Z to A" },
+  { value: "status:asc", label: "Status" },
+];
+
 const STAGE_SHORT: Record<JourneyStage, string> = {
   onboarding: "Onboarding",
   transformation: "Transformation",
@@ -61,11 +72,14 @@ const STAGE_SHORT: Record<JourneyStage, string> = {
 
 export function ClientsTable({ clients, stage }: { clients: Client[]; stage: JourneyStage | "all" }) {
   const router = useRouter();
-  const [filter, setFilter] = useState<Filter>("attention");
+  // Everyone first: a new coach should see all their clients, then narrow down.
+  const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
   const [sortKey, setSortKey] = useState<SortKey>("adherence");
   const [sortDir, setSortDir] = useState<SortDir>("asc");
   const [scrollTop, setScrollTop] = useState(0);
+  // The phone cards are drawn only below the wide breakpoint, so a laptop never pays for them.
+  const wide = useWide();
   const [selected, setSelected] = useState(0);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
   // The keyboard marker shows only while the list itself has focus.
@@ -85,7 +99,8 @@ export function ClientsTable({ clients, stage }: { clients: Client[]; stage: Jou
   useEffect(() => setSelected(0), [filter, query, stage, sortKey, sortDir]);
 
   const c = counts(clients);
-  const viewportH = viewport.current?.clientHeight ?? 560;
+  // Hidden on phones, the table measures 0: fall back to a typical height so it is ready on widening.
+  const viewportH = viewport.current?.clientHeight || 560;
   const start = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
   const end = Math.min(rows.length, Math.ceil((scrollTop + viewportH) / ROW_H) + OVERSCAN);
   const visible = rows.slice(start, end);
@@ -147,9 +162,45 @@ export function ClientsTable({ clients, stage }: { clients: Client[]; stage: Jou
             className="w-52 bg-transparent text-base text-ink outline-none placeholder:text-faint"
           />
         </label>
+        <label className="flex w-full items-center gap-2 text-sm text-muted lg:hidden">
+          <span className="shrink-0">Sort by</span>
+          <select
+            value={`${sortKey}:${sortDir}`}
+            onChange={(e) => {
+              const [k, d] = e.target.value.split(":") as [SortKey, SortDir];
+              setSortKey(k);
+              setSortDir(d);
+            }}
+            className={`${inputClass} h-11 flex-1`}
+          >
+            {PHONE_SORTS.some((o) => o.value === `${sortKey}:${sortDir}`) ? null : <option value={`${sortKey}:${sortDir}`}>Custom</option>}
+            {PHONE_SORTS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
-      <div className="overflow-hidden rounded-xl border border-line bg-card shadow-sm">
+      {/* Phones and tablets: one tappable card per client, no sideways scrolling. */}
+      <div className="lg:hidden">
+        {rows.length === 0 ? (
+          <Empty
+            title="No clients match"
+            body="Nobody fits this filter and search together."
+            action={
+              <button type="button" onClick={clearFilters} className={buttonClass("secondary")}>
+                Clear filters
+              </button>
+            }
+          />
+        ) : (
+          !wide ? <PhoneList rows={rows} /> : null
+        )}
+      </div>
+
+      <div className="hidden overflow-hidden rounded-xl border border-line bg-card shadow-sm lg:block">
         <div className="overflow-x-auto">
           <div className="min-w-[1080px]">
             <div className="flex items-center gap-4 border-b border-line bg-surface px-5 py-2.5" role="row">
@@ -297,7 +348,7 @@ export function ClientsTable({ clients, stage }: { clients: Client[]; stage: Jou
                               const r = e.currentTarget.getBoundingClientRect();
                               setMenu(menu?.id === client.id ? null : { id: client.id, x: r.right, y: r.bottom });
                             }}
-                            className="grid h-8 w-8 place-items-center rounded-lg text-muted transition-colors duration-[120ms] ease-quiet hover:bg-raised hover:text-ink"
+                            className="grid h-10 w-10 place-items-center rounded-lg text-muted transition-colors duration-[120ms] ease-quiet hover:bg-raised hover:text-ink"
                           >
                             <Icon name="more" size={18} className="[stroke-width:3]" />
                           </button>
@@ -316,7 +367,7 @@ export function ClientsTable({ clients, stage }: { clients: Client[]; stage: Jou
         <p className="tnum font-mono">
           {rows.length} of {clients.length} clients
         </p>
-        <p className="hidden items-center gap-1.5 md:flex">
+        <p className="hidden items-center gap-1.5 [@media(pointer:fine)]:md:flex">
           <Kbd>↑</Kbd>
           <Kbd>↓</Kbd> move
           <Kbd>↵</Kbd> open
@@ -381,3 +432,63 @@ function RowMenu({ clientId, x, y, onClose }: { clientId: string; x: number; y: 
     document.body,
   );
 }
+
+/** How many phone cards show before "Show more". */
+const PHONE_PAGE = 30;
+
+type Row = { client: Client; journey: ReturnType<typeof journeyView> };
+
+/**
+ * Phones and tablets: one tappable card per client. Memoised so scrolling the wide table never
+ * re-renders it, and drawn 30 at a time so a long list stays light.
+ */
+const PhoneList = memo(function PhoneList({ rows }: { rows: Row[] }) {
+  const [shown, setShown] = useState(PHONE_PAGE);
+  useEffect(() => setShown(PHONE_PAGE), [rows]);
+  const left = rows.length - shown;
+  return (
+    <>
+      <ul className="space-y-2" aria-label="Clients">
+        {rows.slice(0, shown).map(({ client, journey }) => {
+          const step = nextStep(client);
+          return (
+            <li key={client.id}>
+              <Link
+                href={`/coach/clients/${client.id}`}
+                className="block rounded-xl border border-line bg-card p-4 shadow-sm transition-[border-color,transform] duration-[120ms] ease-quiet hover:border-strong active:scale-[0.99]"
+              >
+                <span className="flex items-center gap-3">
+                  <Avatar name={client.name} size={40} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-md font-semibold">{client.name}</span>
+                    <span className="block truncate text-sm text-muted">
+                      {STAGE_SHORT[journey.stage]}
+                      <span className="tnum">
+                        {journey.totalWeeks ? ` · week ${Math.min(journey.week, journey.totalWeeks)} of ${journey.totalWeeks}` : ` · week ${journey.week}`}
+                      </span>
+                    </span>
+                  </span>
+                  <StatusBadge status={client.status} />
+                </span>
+                <span className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                  <span className="flex items-center gap-2 text-sm text-muted">
+                    Followed plan <AdherenceMeter value={client.adherence} />
+                  </span>
+                  <span className="flex min-w-0 items-center gap-2 text-base">
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${STEP_STYLE[step.tone].dot}`} aria-hidden />
+                    <span className={`truncate ${STEP_STYLE[step.tone].text}`}>{step.text}</span>
+                  </span>
+                </span>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      {left > 0 ? (
+        <button type="button" onClick={() => setShown((n) => n + PHONE_PAGE)} className={`${buttonClass("secondary")} mt-3 w-full`}>
+          Show {Math.min(PHONE_PAGE, left)} more <span className="tnum font-mono text-sm text-muted">({left} left)</span>
+        </button>
+      ) : null}
+    </>
+  );
+});

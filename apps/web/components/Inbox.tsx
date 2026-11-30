@@ -7,32 +7,42 @@ import {
   AUDIENCE_LABELS,
   broadcastAudience,
   buildThreads,
+  checkAttachment,
   formatBytes,
   formatSeconds,
   relativeDay,
   searchThreads,
+  withEmptyThread,
+  transferPct,
   type Attachment,
   type Audience,
   type InboxMessage,
+  isoLocal,
 } from "@/lib/domain";
 import { AdherenceMeter, Avatar, Button, Empty, Kbd, StatusBadge, buttonClass, inputClass } from "./ui";
 import { Icon } from "./icons";
 import { useOnline } from "./hooks";
 
-const todayIso = () => new Date().toISOString().slice(0, 10);
+const todayIso = () => isoLocal(new Date());
 
 /**
  * Three-pane inbox: threads, the conversation, and the client's context. Messages sent here
  * reach the client's app once the backend is connected; for now they live in this page.
  */
-export function Inbox({ messages, clients }: { messages: Message[]; clients: Client[] }) {
+export function Inbox({ messages, clients, initialClientId }: { messages: Message[]; clients: Client[]; initialClientId?: string }) {
   const online = useOnline();
   const [all, setAll] = useState<InboxMessage[]>(messages);
   const [query, setQuery] = useState("");
-  const threads = useMemo(() => searchThreads(buildThreads(all), query), [all, query]);
-  const [activeId, setActiveId] = useState(threads[0]?.clientId);
+  // Opened from a client's profile (`?client=`): that client's thread, even if it is empty.
+  const [opened] = useState(() => {
+    const c = clients.find((x) => x.id === initialClientId);
+    return c ? { id: c.id, name: c.name } : null;
+  });
+  const threads = useMemo(() => searchThreads(withEmptyThread(buildThreads(all), opened), query), [all, query, opened]);
+  const [activeId, setActiveId] = useState(opened?.id ?? threads[0]?.clientId);
   const [draft, setDraft] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [upload, setUpload] = useState<{ file: File; pct: number | null; error: string | null; retry: boolean } | null>(null);
   const [showContext, setShowContext] = useState(true);
   const [broadcast, setBroadcast] = useState(false);
   const [notice, setNotice] = useState("");
@@ -84,14 +94,30 @@ export function Inbox({ messages, clients }: { messages: Message[]; clients: Cli
     });
   };
 
+  /**
+   * Reads the chosen file before it can be sent, showing progress and failing cleanly. Once
+   * storage is connected the same progress tracks the upload.
+   */
   const onFile = (file: File | undefined) => {
+    if (fileRef.current) fileRef.current.value = "";
     if (!file) return;
-    const kind = file.type === "application/pdf" ? "pdf" : file.type.startsWith("image/") ? "photo" : null;
-    if (!kind) {
-      setNotice("Only photos and PDFs can be attached.");
+    const check = checkAttachment(file);
+    if (!check.ok) {
+      setAttachment(null);
+      setUpload({ file, pct: null, error: check.reason, retry: false });
       return;
     }
-    setAttachment({ kind, name: file.name, size: file.size, url: URL.createObjectURL(file) });
+    setAttachment(null);
+    setUpload({ file, pct: 0, error: null, retry: false });
+    const reader = new FileReader();
+    reader.onprogress = (e) => setUpload((u) => (u && u.file === file ? { ...u, pct: transferPct(e.loaded, e.total) } : u));
+    reader.onerror = () =>
+      setUpload((u) => (u && u.file === file ? { ...u, pct: null, error: `Couldn't read ${file.name}. Check the file is on this device, then try again.`, retry: true } : u));
+    reader.onload = () => {
+      setUpload((u) => (u && u.file === file ? null : u));
+      setAttachment({ kind: check.kind, name: file.name, size: file.size, url: URL.createObjectURL(file) });
+    };
+    reader.readAsArrayBuffer(file);
   };
 
   if (!active) {
@@ -112,7 +138,7 @@ export function Inbox({ messages, clients }: { messages: Message[]; clients: Cli
           />
         </label>
         <div className="ml-auto flex gap-2">
-          <Button variant="secondary" onClick={() => setShowContext((v) => !v)} className="hidden 2xl:inline-flex">
+          <Button variant="secondary" onClick={() => setShowContext((v) => !v)} className="hidden xl:inline-flex" aria-expanded={showContext} aria-controls="client-panel">
             {showContext ? "Hide client panel" : "Show client panel"}
           </Button>
           <Button onClick={() => setBroadcast(true)}>
@@ -139,7 +165,7 @@ export function Inbox({ messages, clients }: { messages: Message[]; clients: Cli
 
       <div
         className={`grid grid-cols-1 overflow-hidden lg:h-[calc(100vh-280px)] lg:min-h-[520px] rounded-xl border border-line bg-card shadow-sm lg:grid-cols-[280px_minmax(0,1fr)] ${
-          showContext ? "2xl:grid-cols-[280px_minmax(0,1fr)_300px]" : ""
+          showContext ? "xl:grid-cols-[280px_minmax(0,1fr)_300px]" : ""
         }`}
       >
         <div className="flex max-h-72 min-h-0 flex-col border-b border-line lg:max-h-none lg:border-b-0 lg:border-r">
@@ -198,6 +224,9 @@ export function Inbox({ messages, clients }: { messages: Message[]; clients: Cli
           </div>
 
           <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-surface px-5 py-5" aria-live="polite">
+            {active.list.length === 0 ? (
+              <p className="py-10 text-center text-base text-muted">No messages with {active.name.split(" ")[0]} yet. Write the first one below.</p>
+            ) : null}
             {active.list.map((m) => {
               const coach = m.from === "coach";
               return (
@@ -232,6 +261,43 @@ export function Inbox({ messages, clients }: { messages: Message[]; clients: Cli
           </div>
 
           <div className="border-t border-line p-4">
+            {upload ? (
+              <div
+                className={`mb-2 rounded-lg border px-3 py-2 text-sm ${upload.error ? "border-danger bg-tintBrand text-danger" : "border-line bg-surface"}`}
+                role={upload.error ? "alert" : "status"}
+              >
+                <div className="flex items-center gap-2">
+                  <Icon name={upload.error ? "close" : upload.file.type === "application/pdf" ? "list" : "camera"} size={14} className={upload.error ? "" : "text-muted"} />
+                  <span className="min-w-0 flex-1 truncate">
+                    {upload.error ?? (
+                      <>
+                        Attaching {upload.file.name} · <span className="tnum font-mono">{upload.pct ?? 0}%</span>
+                      </>
+                    )}
+                  </span>
+                  {upload.error && upload.retry ? (
+                    <button type="button" onClick={() => onFile(upload.file)} className="font-medium underline">
+                      Try again
+                    </button>
+                  ) : null}
+                  <button type="button" onClick={() => setUpload(null)} aria-label={upload.error ? "Dismiss" : "Cancel attachment"} className="text-muted hover:text-ink">
+                    <Icon name="close" size={14} />
+                  </button>
+                </div>
+                {!upload.error ? (
+                  <div
+                    className="mt-1.5 h-1 overflow-hidden rounded-full bg-raised"
+                    role="progressbar"
+                    aria-label={`Attaching ${upload.file.name}`}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={upload.pct ?? 0}
+                  >
+                    <div className="h-full rounded-full bg-brand transition-[width] duration-[120ms] ease-quiet" style={{ width: `${upload.pct ?? 0}%` }} />
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             {attachment ? (
               <div className="mb-2 flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm">
                 <Icon name={attachment.kind === "voice" ? "play" : attachment.kind === "pdf" ? "list" : "camera"} size={14} className="text-muted" />
@@ -270,7 +336,7 @@ export function Inbox({ messages, clients }: { messages: Message[]; clients: Cli
                 <Icon name="send" size={14} /> Send
               </Button>
             </div>
-            <p className="mt-2 flex items-center gap-3 text-sm text-muted">
+            <p className="mt-2 hidden items-center gap-3 text-sm text-muted [@media(pointer:fine)]:flex">
               <span className="flex items-center gap-1">
                 <Kbd>↵</Kbd> send
               </span>
@@ -283,7 +349,7 @@ export function Inbox({ messages, clients }: { messages: Message[]; clients: Cli
         </div>
 
         {showContext ? (
-          <aside className="hidden border-l border-line p-5 2xl:block">
+          <aside id="client-panel" aria-label="Client details" className="hidden min-h-0 overflow-y-auto border-l border-line p-5 xl:block">
             <div className="flex flex-col items-center text-center">
               <Avatar name={active.name} size={56} />
               <p className="mt-3 text-md font-semibold">{active.name}</p>
@@ -296,7 +362,7 @@ export function Inbox({ messages, clients }: { messages: Message[]; clients: Cli
             </div>
             <dl className="mt-6 space-y-4 text-base">
               <div>
-                <dt className="mb-1 text-sm text-muted">Adherence</dt>
+                <dt className="mb-1 text-sm text-muted">Followed plan</dt>
                 <dd>
                   <AdherenceMeter value={client?.adherence ?? null} />
                 </dd>

@@ -68,12 +68,12 @@ export function Stat({
 }) {
   return (
     <div
-      className={`rounded-xl border px-5 py-4 shadow-sm ${
+      className={`min-w-0 rounded-xl border px-3 py-3 shadow-sm sm:px-5 sm:py-4 ${
         tone === "brand" ? "border-brand bg-brand text-onBrand" : "border-line bg-card"
       } ${className}`}
     >
       <p className={`text-sm ${tone === "brand" ? "text-onBrand opacity-80" : "text-muted"}`}>{label}</p>
-      <p className="tnum mt-1 font-mono text-2xl font-medium tracking-[-0.02em]">{value}</p>
+      <p className="tnum mt-1 font-mono text-xl font-medium tracking-[-0.02em] sm:text-2xl">{value}</p>
       {sub ? <p className={`mt-1 text-sm ${tone === "brand" ? "text-onBrand opacity-80" : "text-muted"}`}>{sub}</p> : null}
     </div>
   );
@@ -124,7 +124,8 @@ export function Skeleton({ lines = 3 }: { lines?: number }) {
 /** Shared button look, also used by links that act as buttons. */
 export function buttonClass(variant: "primary" | "secondary" | "quiet" = "primary") {
   const base =
-    "inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-base font-medium transition-[background-color,border-color,color,transform] duration-[120ms] ease-quiet active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100";
+    // 40 px tall with a mouse, 44 px on touch screens so a thumb never misses.
+    "inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-4 py-2 text-base font-semibold transition-[background-color,border-color,color,transform] duration-[120ms] ease-quiet active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100 [@media(pointer:coarse)]:min-h-11";
   const style =
     variant === "primary"
       ? "bg-brand text-onBrand shadow-sm hover:bg-brandHover active:bg-brandPress"
@@ -141,6 +142,7 @@ export function Button({
   type = "button",
   className = "",
   disabled = false,
+  ...aria
 }: {
   children: ReactNode;
   variant?: "primary" | "secondary" | "quiet";
@@ -148,15 +150,18 @@ export function Button({
   type?: "button" | "submit";
   className?: string;
   disabled?: boolean;
-}) {
+} & { [K in `aria-${string}`]?: string | boolean | number }) {
   return (
-    <button type={type} onClick={onClick} disabled={disabled} className={`${buttonClass(variant)} ${className}`}>
+    <button type={type} onClick={onClick} disabled={disabled} className={`${buttonClass(variant)} ${className}`} {...aria}>
       {children}
     </button>
   );
 }
 
-/** Segmented filter. The selection carries the brand, counts stay quiet mono. */
+/**
+ * Filter chips: narrow a list. Selected is dark, not red: red is kept for the one primary
+ * action on a screen. For switching between sections of a screen use Tabs instead.
+ */
 export function Pills<T extends string>({
   value,
   options,
@@ -169,22 +174,22 @@ export function Pills<T extends string>({
   label?: string;
 }) {
   return (
-    <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-line bg-card p-1 shadow-sm" role="tablist" aria-label={label}>
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label={label}>
       {options.map((o) => {
         const on = o.key === value;
         return (
           <button
             key={o.key}
-            role="tab"
-            aria-selected={on}
+            type="button"
+            aria-pressed={on}
             onClick={() => onChange(o.key)}
-            className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-base transition-[background-color,color,transform] duration-[120ms] ease-quiet active:scale-[0.97] ${
-              on ? "bg-brand font-medium text-onBrand" : "text-muted hover:bg-surface hover:text-ink"
+            className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3.5 py-1.5 text-base transition-[background-color,border-color,color,transform] duration-[120ms] ease-quiet active:scale-[0.97] [@media(pointer:coarse)]:min-h-11 ${
+              on ? "border-ink bg-ink font-semibold text-card" : "border-line bg-card text-ink hover:border-strong"
             }`}
           >
             {o.label}
             {typeof o.count === "number" ? (
-              <span className={`tnum font-mono text-xs ${on ? "text-onBrand opacity-80" : "text-faint"}`}>{o.count}</span>
+              <span className={`tnum font-mono text-xs ${on ? "text-card opacity-80" : "text-muted"}`}>{o.count}</span>
             ) : null}
           </button>
         );
@@ -193,10 +198,10 @@ export function Pills<T extends string>({
   );
 }
 
-/** Small key caps for shortcuts. */
+/** Small key caps for shortcuts. Hidden on touch screens, where there is no keyboard. */
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-line bg-card px-1 font-mono text-2xs text-muted shadow-sm">
+    <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-line bg-card px-1 font-mono text-2xs text-muted shadow-sm [@media(pointer:coarse)]:hidden">
       {children}
     </kbd>
   );
@@ -227,7 +232,7 @@ export function AdherenceMeter({
     return (
       <span className="inline-flex items-center gap-2 text-faint" title="No plan yet, so there is nothing to measure">
         <span className="font-mono text-base">—</span>
-        <span className="sr-only">No adherence yet</span>
+        <span className="sr-only">Nothing to measure yet</span>
       </span>
     );
   }

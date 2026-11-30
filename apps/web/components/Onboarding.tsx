@@ -32,6 +32,7 @@ import {
 import { inr } from "@/lib/domain";
 import { Button, Card, Field, Skeleton, describe, inputClass } from "./ui";
 import { Icon } from "./icons";
+import { DEFAULT_INTAKE_SETUP, IntakeForm, type IntakeSetup } from "./IntakeForm";
 
 /** The draft lives for this browser session only, so a refresh never wipes a half-typed step. */
 const DRAFT_KEY = "arcwell.onboarding.v1";
@@ -59,6 +60,8 @@ export function Onboarding({ templates, goals }: { templates: PlanTemplate[]; go
   const [ready, setReady] = useState(false);
   const [tried, setTried] = useState<Partial<Record<StepKey, boolean>>>({});
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // How the client's intake is set up. Page state until the backend stores the coach's form.
+  const [intakeSetup, setIntakeSetup] = useState<IntakeSetup>(DEFAULT_INTAKE_SETUP);
 
   useEffect(() => {
     const saved = readDraft();
@@ -163,12 +166,15 @@ export function Onboarding({ templates, goals }: { templates: PlanTemplate[]; go
               onChange={(week) => setDraft((d) => ({ ...d, week }))}
             />
           ) : step === "invite" ? (
-            <InviteStep
-              value={draft.invite}
-              clientName={draft.client.name}
-              onChange={(invite) => setDraft((d) => ({ ...d, invite }))}
-              onReset={() => setDraft((d) => ({ ...d, invite: { ...d.invite, message: inviteMessage(d) } }))}
-            />
+            <>
+              <InviteStep
+                value={draft.invite}
+                clientName={draft.client.name}
+                onChange={(invite) => setDraft((d) => ({ ...d, invite }))}
+                onReset={() => setDraft((d) => ({ ...d, invite: { ...d.invite, message: inviteMessage(d) } }))}
+              />
+              <IntakeForm clientName={draft.client.name} value={intakeSetup} onChange={setIntakeSetup} />
+            </>
           ) : (
             <ReviewStep draft={draft} onEdit={go} />
           )}
@@ -210,7 +216,7 @@ const INTROS: Record<StepKey, string> = {
   profile: "Your name appears on every plan and message. Your check-in day becomes the default for new clients.",
   client: "Start with one person you coach today. You can add the rest from the Clients screen.",
   week: "Start from a template and adjust it, or type your own exercises. Nothing reaches the client until you invite them.",
-  invite: "Send this message however you usually talk to them. Edit it first if you like.",
+  invite: "Send this message however you usually talk to them. Edit it first if you like. Below it, check the intake form they fill in the app.",
   review: "Make sure this is right before you start. Every part can be changed later.",
 };
 
@@ -561,7 +567,7 @@ function DayCard({
               <button
                 type="button"
                 onClick={() => onChange({ ...day, exercises: day.exercises.filter((_, j) => j !== k) })}
-                className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-faint transition-colors duration-[120ms] ease-quiet hover:bg-surface hover:text-ink"
+                className="grid h-10 w-10 shrink-0 place-items-center rounded-md text-faint transition-colors duration-[120ms] ease-quiet hover:bg-surface hover:text-ink"
                 aria-label={`Remove ${e.name} from ${dayLabel}`}
               >
                 <Icon name="close" size={14} />

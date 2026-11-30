@@ -47,7 +47,7 @@ export function Billing({
           <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-brandPress" aria-hidden>
             <div className="h-full rounded-full bg-card" style={{ width: `${usage.pct}%` }} />
           </div>
-          <p className="tnum mt-2 font-mono text-sm">
+          <p className="tnum mt-2 text-sm">
             {usage.active} of {cur.maxClients ?? "unlimited"} active clients
           </p>
         </div>

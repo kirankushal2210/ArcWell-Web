@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo } from "react";
 import type { Client, FormerClient, JourneyStage } from "@/lib/data";
-import { JOURNEY_STAGES, journeyFlag, journeyView, longDate, monthsBetween, tenureLabel, type JourneyView } from "@/lib/domain";
+import { JOURNEY_STAGES, journeyFlag, journeyView, longDate, monthsBetween, tenureLabel, type JourneyView, isoLocal } from "@/lib/domain";
 import { AdherenceMeter, Avatar } from "./ui";
 
 /* ------------------------------------------------------------------
@@ -12,7 +12,7 @@ import { AdherenceMeter, Avatar } from "./ui";
    to the top and carry the brand.
    ------------------------------------------------------------------ */
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => isoLocal(new Date());
 
 export function JourneyBoard({ clients, former }: { clients: Client[]; former: FormerClient[] }) {
   const columns = useMemo(() => {
@@ -36,8 +36,9 @@ export function JourneyBoard({ clients, former }: { clients: Client[]; former: F
   const now = today();
 
   return (
-    <div className="overflow-x-auto pb-2">
-      <div className="grid min-w-[1040px] grid-cols-5 gap-3">
+    <div className="pb-2 lg:overflow-x-auto">
+      {/* Below 1024 px the stages stack, one section each, so nothing scrolls sideways. */}
+      <div className="grid grid-cols-1 gap-3 lg:min-w-[1040px] lg:grid-cols-5">
         {JOURNEY_STAGES.map((s) => (
           <section key={s.key} aria-labelledby={`col-${s.key}`} className="flex min-w-0 flex-col rounded-xl border border-line bg-surface">
             <header className="border-b border-line px-4 py-3">
@@ -47,7 +48,7 @@ export function JourneyBoard({ clients, former }: { clients: Client[]; former: F
               </h2>
               <p className="text-xs text-muted">{s.hint}</p>
             </header>
-            <ul className="max-h-[calc(100vh-430px)] min-h-[240px] space-y-2 overflow-y-auto p-2">
+            <ul className="space-y-2 p-2 lg:max-h-[calc(100vh-430px)] lg:min-h-[240px] lg:overflow-y-auto">
               {columns[s.key].length === 0 ? (
                 <li className="px-2 py-6 text-center text-sm text-muted">Nobody at this stage</li>
               ) : (
@@ -74,7 +75,7 @@ export function JourneyBoard({ clients, former }: { clients: Client[]; former: F
                               <span className={`block h-full rounded-full ${flag ? "bg-brand" : "bg-ink"}`} style={{ width: `${view.pct ?? 0}%` }} />
                             </span>
                             <span className="tnum font-mono text-2xs text-muted">
-                              wk {Math.min(view.week, view.totalWeeks)}/{view.totalWeeks}
+                              week {Math.min(view.week, view.totalWeeks)}/{view.totalWeeks}
                             </span>
                           </div>
                         ) : null}
@@ -105,7 +106,7 @@ export function JourneyBoard({ clients, former }: { clients: Client[]; former: F
             </h2>
             <p className="text-xs text-muted">Who stopped, at which stage, and why</p>
           </header>
-          <ul className="max-h-[calc(100vh-430px)] min-h-[240px] space-y-2 overflow-y-auto p-2">
+          <ul className="space-y-2 p-2 lg:max-h-[calc(100vh-430px)] lg:min-h-[240px] lg:overflow-y-auto">
             {former.length === 0 ? (
               <li className="px-2 py-6 text-center text-sm text-muted">Nobody has left</li>
             ) : (
@@ -126,7 +127,7 @@ export function JourneyBoard({ clients, former }: { clients: Client[]; former: F
                         Left during <span className="font-medium">{stage}</span>
                       </p>
                       <p className="mt-1 inline-flex rounded-full bg-surface px-2 py-0.5 text-xs text-muted">{f.reason}</p>
-                      <p className="tnum mt-2 font-mono text-2xs text-faint">
+                      <p className="tnum mt-2 text-2xs text-faint">
                         {longDate(f.left)} · {tenureLabel(monthsBetween(f.joined, f.left))} with you
                       </p>
                     </li>

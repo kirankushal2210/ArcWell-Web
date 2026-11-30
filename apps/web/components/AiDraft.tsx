@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { DraftCheck, DraftLine } from "@/lib/domain";
+import { DRAFT_COST_LIMIT_INR, clockTime, longDate, type DraftCheck, type DraftLine, type DraftRecord } from "@/lib/domain";
 import { Button, Card, SectionTitle, buttonClass, inputClass } from "./ui";
 import { Icon } from "./icons";
 
 type Decision = "pending" | "accepted" | "rejected";
 
 /**
- * Reviewing an AI draft of a client's next block. Every line is a proposal: the coach accepts,
+ * Reviewing an AI draft of a client's next phase. Every line is a proposal: the coach accepts,
  * edits or rejects each one, and nothing reaches the client until the coach sends the approved
  * lines. Drafting is Elite only and refused on the server for every other plan.
  */
@@ -21,6 +21,7 @@ export function AiDraft({
   elite,
   used,
   cap,
+  record,
 }: {
   clientId: string;
   clientName: string;
@@ -29,6 +30,7 @@ export function AiDraft({
   elite: boolean;
   used: number;
   cap: number;
+  record: DraftRecord;
 }) {
   const [decision, setDecision] = useState<Record<string, Decision>>({});
   const [edits, setEdits] = useState<Record<string, string>>({});
@@ -57,7 +59,7 @@ export function AiDraft({
               <Icon name="list" size={20} />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-lg font-semibold">Next block for {first}</p>
+              <p className="text-lg font-semibold">Next phase for {first}</p>
               <p className="text-sm text-muted">
                 {lines.length} proposed changes · {accepted.length} accepted · {pending.length} to review
               </p>
@@ -66,8 +68,17 @@ export function AiDraft({
               <Button variant="secondary" onClick={() => setDecision(Object.fromEntries(lines.map((l) => [l.id, "accepted" as Decision])))}>
                 Accept all
               </Button>
-              <Button variant="secondary" disabled={!elite}>
-                New draft
+              <Button
+                variant="secondary"
+                disabled={Object.keys(decision).length === 0 && Object.keys(edits).length === 0}
+                onClick={() => {
+                  setDecision({});
+                  setEdits({});
+                  setEditing(null);
+                  setSent(false);
+                }}
+              >
+                Start over
               </Button>
             </div>
           </Card>
@@ -193,7 +204,35 @@ export function AiDraft({
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-raised" aria-hidden>
               <div className={`h-full rounded-full ${nearCap ? "bg-brand" : "bg-ink"}`} style={{ width: `${Math.min(100, (used / cap) * 100)}%` }} />
             </div>
-            <p className="mt-2 text-sm text-muted">{nearCap ? `${cap - used} left this month. The count resets on the 1st.` : "Each draft records the model and prompt version used."}</p>
+            <p className="mt-2 text-sm text-muted">{nearCap ? `${cap - used} left this month. The count resets on the 1st.` : "The count resets on the 1st."}</p>
+          </Card>
+          <Card>
+            <p className="text-md font-semibold">Draft record</p>
+            <dl className="mt-3 space-y-2 text-base">
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Model</dt>
+                <dd className="tnum text-right font-mono text-sm">{record.model ?? "—"}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Rules version</dt>
+                <dd className="tnum text-right font-mono text-sm">{record.promptVersion}</dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Drafted</dt>
+                <dd className="tnum text-right font-mono text-sm" suppressHydrationWarning>
+                  {longDate(record.createdAt.slice(0, 10))}, {clockTime(record.createdAt)}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Cost</dt>
+                <dd className="tnum text-right font-mono text-sm">{record.costInr === null ? "—" : `₹${record.costInr.toFixed(2)}`}</dd>
+              </div>
+            </dl>
+            <p className="mt-3 text-sm text-muted">
+              {record.model === null
+                ? `This preview is drafted by fixed rules, with no model call. Once drafting moves to the server, each draft stores the model, prompt version and measured cost (limit ₹${DRAFT_COST_LIMIT_INR} a draft).`
+                : `Kept with the draft. Limit ₹${DRAFT_COST_LIMIT_INR} a draft.`}
+            </p>
           </Card>
           <p className="text-sm text-muted">The assistant only uses training and nutrition rules and your exercise library. It never gives medical advice, diagnoses injuries or suggests supplements.</p>
         </aside>

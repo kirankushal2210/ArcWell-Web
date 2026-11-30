@@ -1,207 +1,157 @@
 import Link from "next/link";
-import { AdherenceMeter, Avatar, Card, Empty, PageTitle, SectionTitle, Stat, buttonClass } from "@/components/ui";
-import { Icon } from "@/components/icons";
-import { CHECK_INS, CLIENTS, LEADS, MESSAGES, PLANS } from "@/lib/data";
-import { daysUntil, inr, needsAttention, recentActivity, relativeDay } from "@/lib/domain";
+import { cookies } from "next/headers";
+import { Avatar, Card, Empty, PageTitle, SectionTitle, Stat, buttonClass } from "@/components/ui";
+import { Icon, type IconName } from "@/components/icons";
+import { GettingStarted } from "@/components/GettingStarted";
+import { NewApplications } from "@/components/NewApplications";
+import { CHECK_INS, CLIENTS, COACH, LEADS, MESSAGES, PLANS, SALES_CALLS } from "@/lib/data";
+import { SETUP_COOKIE, daysUntil, inr, isoLocal, parseSetupState, recentActivity, relativeDay, todayTasks, type TaskKind } from "@/lib/domain";
+import { callTasks, withSalesTasks, type SalesTask } from "@/lib/pipeline";
 
-type Severity = "act" | "plan" | "watch";
+/** How many tasks show before "Show more". */
+const FIRST = 8;
 
-/** Severity decides the edge colour, so red keeps meaning "act on this first". */
-function severity(reason: string | undefined): Severity {
-  const r = (reason ?? "").toLowerCase();
-  if (r.includes("adherence") || r.includes("missed") || r.includes("flat")) return "act";
-  if (r.includes("plan change")) return "plan";
-  return "watch";
-}
-
-const EDGE: Record<Severity, { edge: string; dot: string; label: string }> = {
-  act: { edge: "before:bg-brand", dot: "bg-brand", label: "Act today" },
-  plan: { edge: "before:bg-recovery", dot: "bg-recovery", label: "Plan change" },
-  watch: { edge: "before:bg-warning", dot: "bg-warning", label: "Keep an eye" },
+const KIND: Record<TaskKind, { icon: IconName; edge: string; chip: string }> = {
+  checkin: { icon: "check", edge: "before:bg-brand", chip: "bg-tintBrand text-brandInk" },
+  slipping: { icon: "arrowDown", edge: "before:bg-brand", chip: "bg-tintBrand text-brandInk" },
+  message: { icon: "message", edge: "before:bg-recovery", chip: "bg-tintInfo text-recovery" },
+  renewal: { icon: "rupee", edge: "before:bg-warning", chip: "bg-tintWarning text-warning" },
+  plan: { icon: "list", edge: "before:bg-ink", chip: "bg-surface text-ink" },
+  lead: { icon: "users", edge: "before:bg-strong", chip: "bg-surface text-muted" },
 };
+/** Sales calls booked for today. */
+const CALL: { icon: IconName; edge: string; chip: string } = { icon: "clock", edge: "before:bg-recovery", chip: "bg-tintInfo text-recovery" };
 
-export default function TodayPage() {
-  const attentionAll = CLIENTS.filter(needsAttention);
-  const attention = attentionAll.slice(0, 8);
-  const toReviewAll = CHECK_INS.filter((k) => !k.reviewed);
-  const toReview = toReviewAll.slice(0, 6);
-  const renewals = CLIENTS.filter((c) => c.nextRenewal)
-    .sort((a, b) => (a.nextRenewal ?? "").localeCompare(b.nextRenewal ?? ""))
-    .slice(0, 5);
-  const renewingThisWeek = CLIENTS.filter((c) => {
+/**
+ * Today answers one question: what should I do next? Everything that needs the coach is one
+ * list, in the order to do it, each with the one button that does it (2026-11-30 redesign).
+ */
+export default async function TodayPage() {
+  const setup = parseSetupState((await cookies()).get(SETUP_COOKIE)?.value);
+  // Sales calls today sit just before lead follow-ups (Phase 16).
+  const tasks = withSalesTasks(todayTasks({ clients: CLIENTS, checkIns: CHECK_INS, plans: PLANS, leads: LEADS }), callTasks(SALES_CALLS, LEADS, isoLocal(new Date())));
+  const waiting = CHECK_INS.filter((k) => !k.reviewed).length;
+  const renewing = CLIENTS.filter((c) => {
     const d = daysUntil(c.nextRenewal);
-    return d !== null && d <= 7;
+    return d !== null && d >= 0 && d <= 7;
   });
-  const dueThisWeekInr = renewingThisWeek.reduce((n, c) => n + (c.feeInr ?? 0), 0);
-  const unplanned = PLANS.filter((p) => p.status === "none").slice(0, 5);
-  const leadsDue = LEADS.filter((l) => (daysUntil(l.due) ?? 99) <= 2);
+  const renewingInr = renewing.reduce((n, c) => n + (c.feeInr ?? 0), 0);
   const activity = recentActivity(CHECK_INS, MESSAGES, 6);
+  const first = COACH.name.split(" ")[0];
 
   return (
     <>
-      <PageTitle title="Today" sub="What needs you first, in one screen" />
+      <PageTitle
+        title={`Hello, ${first}`}
+        sub={tasks.length ? `${tasks.length} ${tasks.length === 1 ? "thing needs" : "things need"} you today. Start at the top.` : "Nothing needs you right now."}
+      />
 
-      <div className="mb-6 flex flex-wrap items-center gap-4 rounded-xl border border-line bg-card p-4 shadow-sm">
-        <span className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-tintBrand text-brandInk" aria-hidden>
-          <Icon name="users" size={18} />
-        </span>
-        <div className="min-w-[200px] flex-1">
-          <p className="text-md font-semibold">New to Arcwell?</p>
-          <p className="text-base text-muted">Set up your profile, add your first client, build their first week and invite them. About five minutes.</p>
-        </div>
-        <Link href="/coach/get-started" className={buttonClass("primary")}>
-          Get started
-          <Icon name="chevron" size={14} />
-        </Link>
+      <GettingStarted initial={setup} />
+      <NewApplications />
+
+      <div className="grid grid-cols-3 gap-2 sm:gap-4">
+        <Stat label="To do today" value={String(tasks.length)} sub="in the list below" />
+        <Stat label="Check-ins waiting" value={String(waiting)} sub={waiting ? "oldest at the top" : "all replied"} />
+        <Stat label="Renewing this week" value={String(renewing.length)} sub={renewingInr ? `${inr(renewingInr)} due` : renewing.length ? "no fees recorded" : "none this week"} />
       </div>
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <Stat tone="brand" label="Need attention" value={String(attentionAll.length)} sub={`of ${CLIENTS.length} clients`} />
-        <Stat label="Check-ins to review" value={String(toReviewAll.length)} sub="oldest first in Progress" />
-        <Stat label="Renewing this week" value={String(renewingThisWeek.length)} sub={dueThisWeekInr ? `${inr(dueThisWeekInr)} due` : "no fees recorded"} />
-        <Stat label="Leads to follow up" value={String(leadsDue.length)} sub="due within two days" />
-      </div>
-
-      <div className="mt-2 grid grid-cols-1 gap-x-6 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <section>
-          <SectionTitle right={<Link href="/coach" className="hover:text-brandInk">See all {attentionAll.length}</Link>}>Needs attention</SectionTitle>
-          {attention.length === 0 ? (
-            <Empty title="Nobody needs you right now" body="Every client is on track this week." />
+      <div className="mt-2 grid grid-cols-1 gap-x-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <section aria-labelledby="todo-title">
+          <SectionTitle>
+            <span id="todo-title">Do these now</span>
+          </SectionTitle>
+          {tasks.length === 0 ? (
+            <Empty title="You're all caught up" body="Check-ins, messages, renewals and new clients will appear here as they come in." />
           ) : (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {attention.map((c) => {
-                const s = EDGE[severity(c.attention)];
-                return (
-                  <Link
-                    key={c.id}
-                    href={`/coach/clients/${c.id}`}
-                    className={`group relative flex items-center gap-3 overflow-hidden rounded-xl border border-line bg-card p-4 pl-5 shadow-sm transition-[border-color,transform] duration-[120ms] ease-quiet before:absolute before:inset-y-0 before:left-0 before:w-1 hover:border-strong active:scale-[0.99] ${s.edge}`}
-                  >
-                    <Avatar name={c.name} size={38} />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-md font-medium group-hover:text-brandInk">{c.name}</p>
-                      <p className="flex items-center gap-1.5 truncate text-sm text-muted">
-                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${s.dot}`} aria-hidden />
-                        <span className="truncate">{c.attention ?? (c.unread ? "Unread message" : "Adherence dropped")}</span>
-                      </p>
-                    </div>
-                    <AdherenceMeter value={c.adherence} showValue={false} />
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-
-          <SectionTitle right={<Link href="/coach/plans" className="hover:text-brandInk">Open Plans</Link>}>Clients without a plan</SectionTitle>
-          {unplanned.length === 0 ? (
-            <Empty title="Everyone has a plan" body="New clients appear here until their first block is built." />
-          ) : (
-            <Card className="divide-y divide-line p-0">
-              {unplanned.map((p) => (
-                <div key={p.clientId} className="flex items-center gap-3 px-5 py-3">
-                  <Avatar name={p.clientName} size={30} />
-                  <span className="flex-1 text-base font-medium">{p.clientName}</span>
-                  <Link href="/coach/plans" className={buttonClass("secondary")}>
-                    Build a plan
-                  </Link>
-                </div>
-              ))}
-            </Card>
+            <>
+              <TaskList tasks={tasks.slice(0, FIRST)} firstIsPrimary />
+              {tasks.length > FIRST ? (
+                <details className="group mt-3">
+                  <summary className={`${buttonClass("secondary")} cursor-pointer list-none`}>
+                    <span className="group-open:hidden">Show {tasks.length - FIRST} more</span>
+                    <span className="hidden group-open:inline">Show fewer</span>
+                  </summary>
+                  <div className="mt-3">
+                    <TaskList tasks={tasks.slice(FIRST)} />
+                  </div>
+                </details>
+              ) : null}
+            </>
           )}
         </section>
 
-        <aside>
-          <SectionTitle>Recent activity</SectionTitle>
-          <Card className="p-0">
-            <ol className="relative px-4 py-2">
-              {activity.map((a, i) => (
-                <li key={a.id} className="relative flex gap-3 py-2.5">
-                  {i < activity.length - 1 ? (
-                    <span className="absolute left-[15px] top-11 h-[calc(100%-32px)] w-px bg-line" aria-hidden />
-                  ) : null}
-                  <span
-                    className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${
-                      a.kind === "checkin" ? "bg-tintBrand text-brandInk" : "bg-tintInfo text-recovery"
-                    }`}
-                    aria-hidden
-                  >
-                    <Icon name={a.kind === "checkin" ? "check" : "message"} size={14} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-base">
-                      <Link href={`/coach/clients/${a.clientId}`} className="font-medium hover:text-brandInk">
-                        {a.clientName}
-                      </Link>{" "}
-                      <span className="text-muted">{a.text}</span>
-                    </p>
-                    {a.detail ? <p className="truncate text-sm text-muted">{a.detail}</p> : null}
-                    <p className="tnum font-mono text-2xs text-faint">{relativeDay(a.at)}</p>
-                  </div>
-                </li>
-              ))}
-            </ol>
-          </Card>
-
-          <SectionTitle right={<Link href="/coach/check-ins" className="hover:text-brandInk">Review all</Link>}>Check-ins to review</SectionTitle>
-          <Card className="divide-y divide-line p-0">
-            {toReview.map((k) => (
-              <Link
-                key={k.id}
-                href="/coach/check-ins"
-                className="group flex items-center gap-3 px-4 py-3 transition-colors duration-[120ms] ease-quiet hover:bg-surface"
-              >
-                <Avatar name={k.clientName} size={30} />
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-base font-medium group-hover:text-brandInk">{k.clientName}</span>
-                  <span className="tnum block font-mono text-xs text-muted">
-                    Week {k.week} · {relativeDay(k.submittedAt)}
-                  </span>
-                </span>
-                {k.photos ? (
-                  <span className="tnum inline-flex items-center gap-1 font-mono text-xs text-muted">
-                    <Icon name="camera" size={13} />
-                    {k.photos}
-                    <span className="sr-only"> photos</span>
-                  </span>
-                ) : null}
-                <Icon name="chevron" size={14} className="text-faint" />
-              </Link>
-            ))}
-          </Card>
-
-          <SectionTitle>Renewals due</SectionTitle>
-          <Card className="divide-y divide-line p-0">
-            {renewals.map((c) => {
-              const soon = (daysUntil(c.nextRenewal) ?? 99) <= 7;
-              return (
-                <div key={c.id} className="flex items-center justify-between gap-3 px-4 py-3 text-base">
-                  <span className="truncate">{c.name}</span>
-                  <span className="tnum shrink-0 font-mono text-sm">
-                    <span className={soon ? "font-medium text-brandInk" : "text-muted"}>{relativeDay(c.nextRenewal)}</span>
-                    <span className="text-faint"> · </span>
-                    <span className="text-muted">{c.feeInr ? inr(c.feeInr) : "fee not set"}</span>
-                  </span>
-                </div>
-              );
-            })}
-          </Card>
-
-          <SectionTitle right={<Link href="/coach/business" className="hover:text-brandInk">Open Business</Link>}>Leads</SectionTitle>
-          <Card className="divide-y divide-line p-0">
-            {LEADS.slice(0, 4).map((l) => (
-              <div key={l.name} className="flex items-center justify-between gap-3 px-4 py-3 text-base">
-                <span className="min-w-0">
-                  <span className="block truncate font-medium">{l.name}</span>
-                  <span className="block text-xs text-muted">
-                    {l.stage} · {l.source}
-                  </span>
-                </span>
-                <span className="tnum shrink-0 font-mono text-sm text-muted">{relativeDay(l.due)}</span>
-              </div>
-            ))}
-          </Card>
+        <aside aria-labelledby="activity-title">
+          <SectionTitle>
+            <span id="activity-title">What clients did</span>
+          </SectionTitle>
+          {activity.length === 0 ? (
+            <Empty title="No activity yet" body="Workouts, check-ins and messages from the Arcwell app show up here." />
+          ) : (
+            <Card className="p-0">
+              <ol className="divide-y divide-line">
+                {activity.map((a) => (
+                  <li key={a.id} className="flex gap-3 px-4 py-3">
+                    <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-full ${a.kind === "checkin" ? "bg-tintBrand text-brandInk" : "bg-tintInfo text-recovery"}`} aria-hidden>
+                      <Icon name={a.kind === "checkin" ? "check" : "message"} size={15} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-base">
+                        <Link href={`/coach/clients/${a.clientId}`} className="font-semibold hover:text-brandInk">
+                          {a.clientName}
+                        </Link>{" "}
+                        <span className="text-muted">{a.text}</span>
+                      </p>
+                      {a.detail ? <p className="truncate text-sm text-muted">{a.detail}</p> : null}
+                      <p className="tnum font-mono text-xs text-muted">{relativeDay(a.at)}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </Card>
+          )}
         </aside>
       </div>
     </>
+  );
+}
+
+/** One row per task: who, what, and the button that does it. Only the very first is red. */
+function TaskList({ tasks, firstIsPrimary = false }: { tasks: SalesTask[]; firstIsPrimary?: boolean }) {
+  return (
+    <ul className="space-y-2">
+      {tasks.map((t, i) => {
+        const k = t.call ? CALL : KIND[t.kind];
+        return (
+          <li
+            key={t.id}
+            className={`relative flex flex-wrap items-center gap-3 overflow-hidden rounded-xl border border-line bg-card py-3 pl-5 pr-4 shadow-sm before:absolute before:inset-y-0 before:left-0 before:w-1 sm:flex-nowrap ${k.edge}`}
+          >
+            <Avatar name={t.name} size={40} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-md font-semibold">
+                {t.clientId ? (
+                  <Link href={`/coach/clients/${t.clientId}`} className="hover:text-brandInk">
+                    {t.name}
+                  </Link>
+                ) : (
+                  t.name
+                )}
+              </p>
+              <p className="flex items-center gap-2 text-base">
+                <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${k.chip}`}>
+                  <Icon name={k.icon} size={12} />
+                  {t.title}
+                </span>
+                {t.detail ? <span className="truncate text-sm text-muted">{t.detail}</span> : null}
+              </p>
+            </div>
+            <Link href={t.action.href} className={`${buttonClass(firstIsPrimary && i === 0 ? "primary" : "secondary")} w-full sm:w-auto`}>
+              {t.action.label}
+              <span className="sr-only">: {t.name}</span>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

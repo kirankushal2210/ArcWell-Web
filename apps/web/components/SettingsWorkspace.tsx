@@ -2,29 +2,29 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Activity, Client, TeamMember } from "@/lib/data";
-import { contrastRatio, inr, relativeDay, validDomain, type PlanUsage } from "@/lib/domain";
-import { Avatar, Button, Card, Pills, SectionTitle, buttonClass, inputClass } from "./ui";
+import type { Activity, Client, CoachPage, Lead, TeamMember } from "@/lib/data";
+import { CoachPageEditor } from "./CoachPageEditor";
+import { RemindersSettings } from "./RemindersSettings";
+import { Dialog, Tabs } from "./controls";
+import { contrastRatio, inr, relativeDay, validDomain, type PlanUsage, isoLocal } from "@/lib/domain";
+import { Avatar, Button, Card, PageTitle, Pills, SectionTitle, buttonClass, inputClass } from "./ui";
 import { Icon } from "./icons";
 
-type Tab = "profile" | "team" | "branding";
-const TABS: Record<Tab, string> = { profile: "Profile", team: "Team", branding: "Branding" };
+export type SettingsTab = "profile" | "reminders" | "page" | "team" | "branding";
+const TABS: Record<SettingsTab, string> = { profile: "Profile", reminders: "Reminders", page: "Coach page", team: "Team", branding: "Branding" };
 
 type Coach = { name: string; email: string; plan: string; feeInr: number; nextCharge: string };
 
-export function SettingsWorkspace({ coach, usage, team, activity, clients }: { coach: Coach; usage: PlanUsage; team: TeamMember[]; activity: Activity[]; clients: Client[] }) {
-  const [tab, setTab] = useState<Tab>("profile");
+export function SettingsWorkspace({ coach, usage, team, activity, clients, leads, coachPage, initialTab = "profile" }: { coach: Coach; usage: PlanUsage; team: TeamMember[]; activity: Activity[]; clients: Client[]; leads: Lead[]; coachPage: CoachPage; initialTab?: SettingsTab }) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
   const premium = coach.plan === "Business" || coach.plan === "Elite";
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-[-0.03em]">Settings</h1>
-          <p className="mt-1 text-md text-muted">Your profile, your team, and how clients see your workspace</p>
-        </div>
-        <Pills<Tab> value={tab} onChange={setTab} label="Settings sections" options={(Object.keys(TABS) as Tab[]).map((k) => ({ key: k, label: TABS[k] }))} />
-      </div>
+      <PageTitle title="Settings" sub="Your profile, reminders, coach page, team and brand" />
+      <Tabs<SettingsTab> label="Settings sections" value={tab} onChange={setTab} options={(Object.keys(TABS) as SettingsTab[]).map((k) => ({ key: k, label: TABS[k] }))} />
       {tab === "profile" ? <Profile coach={coach} usage={usage} /> : null}
+      {tab === "reminders" ? <RemindersSettings clients={clients} leads={leads} /> : null}
+      {tab === "page" ? <CoachPageEditor initial={coachPage} coachName={coach.name} /> : null}
       {tab === "team" ? <Team team={team} activity={activity} clients={clients} premium={premium} owner={coach.name} /> : null}
       {tab === "branding" ? <Branding premium={premium} /> : null}
     </div>
@@ -80,20 +80,20 @@ function Profile({ coach, usage }: { coach: Coach; usage: PlanUsage }) {
       </div>
       <aside>
         <SectionTitle>Subscription</SectionTitle>
-        <div className="overflow-hidden rounded-xl border border-brand bg-brand text-onBrand shadow-md">
+        <div className="overflow-hidden rounded-xl border border-ink bg-ink text-card shadow-md">
           <div className="p-5">
             <p className="text-sm opacity-80">Current plan</p>
             <p className="mt-1 text-2xl font-semibold tracking-[-0.02em]">{coach.plan}</p>
             <p className="tnum mt-1 font-mono text-md">{inr(coach.feeInr)} / month</p>
           </div>
-          <div className="border-t border-brandHover bg-brandHover px-5 py-4">
+          <div className="border-t border-navLine bg-navRaised px-5 py-4">
             <div className="flex items-baseline justify-between text-sm">
               <span className="opacity-80">Active clients</span>
               <span className="tnum font-mono font-medium">
                 {usage.active} / {usage.limit}
               </span>
             </div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-brandPress" aria-hidden>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-navLine" aria-hidden>
               <div className="h-full rounded-full bg-card" style={{ width: `${usage.pct}%` }} />
             </div>
           </div>
@@ -142,7 +142,7 @@ function Team({ team: initial, activity: initialActivity, clients, premium, owne
   const [inviteEmail, setInviteEmail] = useState("");
   const [assigning, setAssigning] = useState<TeamMember | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = isoLocal(new Date());
   const log = (what: string, client?: string) => setActivity((a) => [{ id: `a-${Date.now()}`, who: owner, what, client, at: today }, ...a]);
   const emailOk = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(inviteEmail.trim());
   const assigned = new Set(team.flatMap((m) => m.clientIds));
@@ -452,7 +452,7 @@ function Branding({ premium }: { premium: boolean }) {
               <span className="truncate text-sm font-semibold">{shownName}</span>
             </div>
             <ul className="mt-4 space-y-1 text-sm">
-              {["Today", "Clients", "Progress", "Plans"].map((n, i) => (
+              {["Today", "Clients", "Check-ins", "Plans"].map((n, i) => (
                 <li key={n} className="rounded-lg px-2.5 py-1.5" style={i === 1 ? { background: "var(--p)", color: "var(--on-brand)" } : undefined}>
                   <span className={i === 1 ? "" : "text-navMuted"}>{n}</span>
                 </li>
@@ -514,20 +514,3 @@ function Row({ id, label, children }: { id: string; label: string; children: Rea
   );
 }
 
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLElement>("input, select, button")?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-[color-mix(in_srgb,var(--text)_50%,transparent)] p-6" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
-      <div ref={ref} className="w-full max-w-md rounded-xl border border-line bg-card p-5 shadow-md" onClick={(e) => e.stopPropagation()}>
-        <h2 className="mb-3 text-lg font-semibold">{title}</h2>
-        {children}
-      </div>
-    </div>
-  );
-}
