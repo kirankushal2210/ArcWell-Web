@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { JetBrains_Mono, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
 
 // Loaded through Next's built-in font loader: self-hosted at build time, no new package.
-const sans = Inter({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
+// Plus Jakarta Sans: friendly like the rounded fonts coaches know from Trainerize and CoachEasy,
+// but still clear in dense tables. Chosen by the owner in the 2026-11-30 usability redesign.
+const sans = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-sans", display: "swap" });
 // The training-log voice: figures, dates, counts and meta.
 // No metric-adjusted fallback: if the download ever fails, figures should drop to a system
 // monospace face, not to Arial dressed up as one.

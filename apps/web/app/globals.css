@@ -18,7 +18,7 @@
 
   --text: #1b1a17;
   --text-muted: #67645c;
-  --text-faint: #98958c;
+  --text-faint: #6e6b62; /* 4.5:1 or better on bg, surface and card */
 
   /* Plate red: the brand. Primary actions, selection, the one number that matters. */
   --brand: #b9342b;
@@ -50,7 +50,7 @@
   --nav-line: #34322d;
   --nav-text: #f3f1ec;
   --nav-muted: #a9a59b;
-  --nav-faint: #77736a;
+  --nav-faint: #949086; /* 4.5:1 on the rail */
 
   /* Material: soft, neutral, small. Depth on light comes from these and hairlines. */
   --shadow-sm: 0 1px 2px rgba(27, 26, 23, 0.05);
@@ -69,10 +69,9 @@ body {
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: var(--font-sans), Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-size: 14px;
+  font-family: var(--font-sans), "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 15px;
   line-height: 1.5;
-  font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -160,5 +159,21 @@ main > div {
   .material {
     background: var(--bg) !important;
     backdrop-filter: none !important;
+  }
+}
+
+/* The coach's public page responds to its own width, not the window's, so the editor's phone
+   preview shows exactly what a phone shows. Tailwind 3 has no container queries without a
+   plugin, hence these two classes. */
+.cq {
+  container-type: inline-size;
+}
+@container (min-width: 600px) {
+  .cq-cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cq-roomy {
+    padding-left: 40px;
+    padding-right: 40px;
   }
 }

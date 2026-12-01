@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import type { Client, FormerClient, JourneyStage } from "@/lib/data";
 import { JOURNEY_STAGES, journeyFlag, journeyView, longDate, retentionSummary } from "@/lib/domain";
@@ -13,7 +14,7 @@ type View = "table" | "journey";
  * The coach's client CRM: a stage strip that doubles as a filter, the retention figures that
  * matter after a transformation, and two views of the same people, a table and a journey board.
  */
-export function ClientsWorkspace({ clients, former }: { clients: Client[]; former: FormerClient[] }) {
+export function ClientsWorkspace({ clients, former, scaleTest = false }: { clients: Client[]; former: FormerClient[]; scaleTest?: boolean }) {
   const [view, setView] = useState<View>("table");
   const [stage, setStage] = useState<JourneyStage | "all">("all");
 
@@ -45,7 +46,7 @@ export function ClientsWorkspace({ clients, former }: { clients: Client[]; forme
       <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-3xl font-semibold tracking-[-0.03em]">Clients</h1>
-          <p className="mt-1 text-md text-muted">Everyone you coach, where they are in their journey, and who needs you</p>
+          <p className="mt-1 text-md text-muted">Everyone you coach, and who needs you</p>
         </div>
         <div className="inline-flex rounded-xl border border-line bg-card p-1 shadow-sm" role="tablist" aria-label="View">
           {(["table", "journey"] as View[]).map((v) => (
@@ -54,16 +55,27 @@ export function ClientsWorkspace({ clients, former }: { clients: Client[]; forme
               role="tab"
               aria-selected={view === v}
               onClick={() => setView(v)}
-              className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-base transition-[background-color,color,transform] duration-[120ms] ease-quiet active:scale-[0.97] ${
+              className={`inline-flex min-h-9 items-center gap-2 rounded-lg px-3 py-1.5 text-base transition-[background-color,color,transform] duration-[120ms] ease-quiet active:scale-[0.97] [@media(pointer:coarse)]:min-h-11 ${
                 view === v ? "bg-ink font-medium text-card" : "text-muted hover:bg-surface hover:text-ink"
               }`}
             >
               <Icon name={v === "table" ? "table" : "board"} size={15} />
-              {v === "table" ? "Table" : "Journey board"}
+              {v === "table" ? "List" : "By stage"}
             </button>
           ))}
         </div>
       </div>
+
+      {scaleTest ? (
+        <p role="status" className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warning bg-tintWarning px-4 py-2.5 text-base text-warning">
+          <span>
+            Scale test: <span className="tnum font-mono font-medium">{clients.length}</span> rows made by repeating the sample clients. Only the rows on screen are drawn.
+          </span>
+          <Link href="/coach" className="font-medium underline">
+            Back to the sample clients
+          </Link>
+        </p>
+      ) : null}
 
       {/* Stage strip: counts per stage. In the table view each one filters the list. */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">

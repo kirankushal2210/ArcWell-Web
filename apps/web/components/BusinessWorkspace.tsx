@@ -1,8 +1,32 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { Client, FormerClient, Lead, LeadStage } from "@/lib/data";
+import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import type { CallOutcome, Client, CoachPage, FormerClient, Lead, LeadStage, Measurement, PhotoSet, SalesCall, Story } from "@/lib/data";
 import {
+  FOLLOW_UP_TEMPLATES,
+  OUTCOMES,
+  PERIODS,
+  addDays,
+  applyCallOutcome,
+  averageFee,
+  bookCall,
+  callAwaitingOutcome,
+  callDate,
+  callTime,
+  conversionRate,
+  fillTemplate,
+  goalProgress,
+  isOverdue,
+  nowStamp,
+  parseGoal,
+  pipelineValue,
+  sourceConversion,
+  upcomingCall,
+  type Period,
+} from "@/lib/pipeline";
+import {
+  APPLICATIONS_KEY,
   JOURNEY_STAGES,
   LEAD_STAGES,
   churnByMonth,
@@ -12,16 +36,21 @@ import {
   inrCompact,
   leadDue,
   longDate,
+  mergeApplications,
+  parseApplications,
   pctChange,
   relativeDay,
+  isoLocal,
 } from "@/lib/domain";
-import { Avatar, Button, Card, Empty, Pills, SectionTitle, Stat, inputClass } from "./ui";
+import { Avatar, Button, Card, Empty, Field, PageTitle, Pills, SectionTitle, Stat, buttonClass, describe, inputClass } from "./ui";
+import { Dialog, Tabs } from "./controls";
 import { Bars } from "./charts";
 import { Icon } from "./icons";
 import { useOnline } from "./hooks";
+import { StoryLibrary } from "./StoryLibrary";
 
-type Tab = "overview" | "leads" | "money" | "churn";
-const TAB_LABELS: Record<Tab, string> = { overview: "Overview", leads: "Leads", money: "Payments and income", churn: "Churn" };
+export type BusinessTab = "overview" | "leads" | "money" | "stories" | "churn";
+const TAB_LABELS: Record<BusinessTab, string> = { overview: "Overview", leads: "Leads", money: "Payments and income", stories: "Stories", churn: "Who left" };
 
 const STAGE_STYLE: Record<LeadStage, { pill: string; dot: string }> = {
   New: { pill: "bg-surface text-muted", dot: "bg-faint" },
@@ -37,32 +66,73 @@ const LOST_REASONS = ["Price", "Chose another coach", "Not ready", "No reply", "
 export function BusinessWorkspace({
   clients,
   leads: initialLeads,
+  calls: initialCalls,
+  goalInr,
+  callers,
   revenue,
   former,
+  coachPage,
+  stories,
+  measurements,
+  photoSets,
+  coachName,
+  initialTab = "overview",
+  initialLead,
 }: {
   clients: Client[];
   leads: Lead[];
+  calls: SalesCall[];
+  goalInr: number;
+  /** Who can take a sales call: the owner first, then assistants. */
+  callers: string[];
+  initialLead?: string;
   revenue: { month: string; inr: number }[];
   former: FormerClient[];
+  coachPage: CoachPage;
+  stories: Story[];
+  measurements: Record<string, Measurement[]>;
+  photoSets: Record<string, PhotoSet[]>;
+  coachName: string;
+  initialTab?: BusinessTab;
 }) {
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = useState<BusinessTab>(initialTab);
   const [leads, setLeads] = useState(initialLeads);
+  const [calls, setCalls] = useState(initialCalls);
+  const [goal, setGoal] = useState(goalInr);
+  // Payments recorded this session; they count toward this month's income and the goal.
+  const [pay, setPay] = useState<Record<string, PayState>>({});
+  const collected = clients.filter((c) => pay[c.id] === "paid").reduce((n, c) => n + (c.feeInr ?? 0), 0);
+
+  // Applications from the coach page wait in this browser until the backend stores them;
+  // they join the board as New leads, including ones sent from another tab while this is open.
+  useEffect(() => {
+    const pick = (raw: string | null) => setLeads((l) => mergeApplications(l, parseApplications(raw), coachPage));
+    try {
+      pick(window.localStorage.getItem(APPLICATIONS_KEY));
+    } catch {
+      // Without storage there are no waiting applications.
+    }
+    const onStorage = (e: StorageEvent) => e.key === APPLICATIONS_KEY && pick(e.newValue);
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [coachPage]);
   const open = leads.filter((l) => l.stage !== "Converted" && l.stage !== "Lost");
   const due = leads.filter((l) => leadDue(l));
 
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-[-0.03em]">Business</h1>
-          <p className="mt-1 text-md text-muted">Leads, renewals, income and who left: the business side of coaching</p>
-        </div>
-        <Pills<Tab> value={tab} onChange={setTab} label="Business sections" options={(Object.keys(TAB_LABELS) as Tab[]).map((k) => ({ key: k, label: TAB_LABELS[k], count: k === "leads" ? due.length || undefined : undefined }))} />
-      </div>
+      <PageTitle title="Business" sub="Leads, payments, client stories and who left" />
+      <Tabs<BusinessTab> label="Business sections" value={tab} onChange={setTab} options={(Object.keys(TAB_LABELS) as BusinessTab[]).map((k) => ({ key: k, label: TAB_LABELS[k], count: k === "leads" ? due.length || undefined : undefined }))} />
 
-      {tab === "overview" ? <Overview clients={clients} revenue={revenue} openLeads={open.length} dueLeads={due.length} former={former} /> : null}
-      {tab === "leads" ? <LeadsBoard leads={leads} setLeads={setLeads} /> : null}
-      {tab === "money" ? <Money clients={clients} /> : null}
+      {tab === "overview" ? (
+        <>
+          <SalesOverview clients={clients} leads={leads} calls={calls} revenue={revenue} collected={collected} goal={goal} setGoal={setGoal} />
+          <Overview clients={clients} revenue={revenue} openLeads={open.length} dueLeads={due.length} former={former} />
+        </>
+      ) : null}
+      {tab === "leads" ? <LeadsBoard leads={leads} setLeads={setLeads} calls={calls} setCalls={setCalls} callers={callers} initialLead={initialLead} /> : null}
+      {tab === "money" ? <Money clients={clients} pay={pay} setPay={setPay} /> : null}
+      {tab === "stories" ? <StoryLibrary stories={stories} clients={clients} measurements={measurements} photoSets={photoSets} coachName={coachName} coachHandle={coachPage.handle} /> : null}
       {tab === "churn" ? <Churn former={former} clients={clients} /> : null}
     </div>
   );
@@ -101,33 +171,254 @@ function Overview({ clients, revenue, openLeads, dueLeads, former }: { clients: 
         </Card>
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 xl:grid-cols-1">
           <Stat label="Monthly fees on record" value={inr(fees)} sub={`${paying.length} paying clients`} />
-          <Stat label="Renewals in 30 days" value={String(in30)} sub="request payment from Payments" />
-          <Stat label="Fees not recorded" value={String(unpaid)} sub="these count nowhere until you add a fee" />
+          <Stat label="Renewals in 30 days" value={String(in30)} sub="clients whose fee falls due" />
+          <Stat label="Fees not recorded" value={String(unpaid)} sub="not counted in income yet" />
         </div>
       </div>
       <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <Stat label="Open leads" value={String(openLeads)} sub={dueLeads ? `${dueLeads} follow-ups due today` : "no follow-ups due"} />
         <Stat label="Active clients" value={String(clients.filter((c) => c.status === "active").length)} sub={`of ${clients.length} on your books`} />
-        <Stat label="Left in total" value={String(former.length)} sub="see Churn for reasons" />
+        <Stat label="Left in total" value={String(former.length)} sub="reasons under Who left" />
       </div>
     </>
   );
 }
 
+/* ------------------------------------------------------- sales overview */
+
+/** Goal, pipeline value and where clients come from (Phase 16). Calm: nothing here is red. */
+function SalesOverview({
+  clients,
+  leads,
+  calls,
+  revenue,
+  collected,
+  goal,
+  setGoal,
+}: {
+  clients: Client[];
+  leads: Lead[];
+  calls: SalesCall[];
+  revenue: { month: string; inr: number }[];
+  collected: number;
+  goal: number;
+  setGoal: (n: number) => void;
+}) {
+  const [period, setPeriod] = useState<Period>("90-days");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(String(goal));
+  const [error, setError] = useState<string | undefined>();
+  const today = isoLocal(new Date());
+
+  const now = revenue[revenue.length - 1];
+  const income = (now?.inr ?? 0) + collected;
+  const avgFee = averageFee(clients);
+  const progress = goalProgress(income, goal, avgFee);
+  const openLeads = leads.filter((l) => l.stage !== "Converted" && l.stage !== "Lost").length;
+  const rate = conversionRate(leads);
+  const value = pipelineValue(openLeads, avgFee, rate);
+  const rows = sourceConversion(leads, calls, clients, period, today);
+  const totals = rows.reduce((t, r) => ({ leads: t.leads + r.leads, calls: t.calls + r.calls, converted: t.converted + r.converted }), { leads: 0, calls: 0, converted: 0 });
+  const untraced = rows.reduce((n, r) => n + r.untraced, 0);
+  const small = rows.some((r) => r.pct === null);
+
+  const save = () => {
+    const n = parseGoal(draft);
+    if (n === null) return setError("Enter an amount between ₹1,000 and ₹10,00,00,000.");
+    setGoal(n);
+    setError(undefined);
+    setEditing(false);
+  };
+
+  return (
+    <div className="mb-6 space-y-4">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-md font-semibold">This month&apos;s goal</p>
+              <p className="text-sm text-muted">Income recorded in {now?.month ?? "this month"}{collected ? `, including ${inr(collected)} marked paid today` : ""}</p>
+            </div>
+            {!editing ? (
+              <Button variant="quiet" onClick={() => { setDraft(String(goal)); setEditing(true); }}>
+                Change goal
+              </Button>
+            ) : null}
+          </div>
+          {editing ? (
+            <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); save(); }}>
+              <Field id="goal-inr" label="Monthly income goal (₹)" error={error} className="min-w-[180px] flex-1">
+                <input {...describe("goal-inr", error)} inputMode="numeric" value={draft} onChange={(e) => setDraft(e.target.value)} className={`${inputClass} h-10`} />
+              </Field>
+              <Button variant="secondary" type="submit">Save goal</Button>
+              <Button variant="quiet" onClick={() => { setEditing(false); setError(undefined); }}>Cancel</Button>
+            </form>
+          ) : null}
+          <p className="tnum mt-3 font-mono text-3xl font-medium tracking-[-0.03em]">
+            {inr(income)} <span className="text-lg text-muted">of {inr(goal)}</span>
+          </p>
+          {progress ? (
+            <>
+              <div className="mt-3 h-2 overflow-hidden rounded-full bg-raised" role="progressbar" aria-label="Progress toward this month's goal" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, progress.pct)}>
+                <div className="h-full rounded-full bg-ink" style={{ width: `${Math.min(100, progress.pct)}%` }} />
+              </div>
+              <p className="mt-2 text-base">
+                {progress.gapInr === 0 ? (
+                  <>Goal reached: {progress.pct}% of it.</>
+                ) : (
+                  <>
+                    <span className="tnum font-mono">{progress.pct}%</span> there · <span className="tnum font-mono">{inr(progress.gapInr)}</span> to go
+                    {progress.clientsNeeded !== null && avgFee !== null ? (
+                      <span className="text-muted">
+                        {" "}
+                        · about {progress.clientsNeeded} more {progress.clientsNeeded === 1 ? "client" : "clients"} at your average fee of {inr(avgFee)}
+                      </span>
+                    ) : (
+                      <span className="text-muted"> · add client fees to see how many clients that is</span>
+                    )}
+                  </>
+                )}
+              </p>
+            </>
+          ) : null}
+        </Card>
+
+        <Card>
+          <p className="text-md font-semibold">Pipeline value (estimate)</p>
+          <p className="text-sm text-muted">What your open leads might bring in each month</p>
+          <p className="tnum mt-3 font-mono text-3xl font-medium tracking-[-0.03em]">{value !== null ? `about ${inr(value)}` : "—"}</p>
+          <p className="mt-2 text-base text-muted">
+            {value !== null && avgFee !== null && rate !== null
+              ? `${openLeads} open ${openLeads === 1 ? "lead" : "leads"} × ${inr(avgFee)} average fee × ${Math.round(rate * 100)}% of your closed leads that converted. An estimate, not a promise.`
+              : avgFee === null
+                ? "Record client fees to estimate this."
+                : "Needs at least 5 closed leads (converted or lost) to know how often you convert."}
+          </p>
+        </Card>
+      </div>
+
+      <section aria-labelledby="sources-title">
+        <SectionTitle>
+          <span id="sources-title">Where clients come from</span>
+        </SectionTitle>
+        <div className="mb-3">
+          <Pills<Period> label="Period" value={period} onChange={setPeriod} options={PERIODS} />
+        </div>
+        {leads.length === 0 ? (
+          <Empty title="No leads yet" body="Share your coach page. Applications arrive here with where they came from." action={<Link href="/coach/settings?tab=page" className={buttonClass("secondary")}>Set up your coach page</Link>} />
+        ) : rows.length === 0 ? (
+          <Empty title="No leads in this period" body="Pick a longer period to see where clients came from." />
+        ) : (
+          <Card className="overflow-x-auto p-0">
+            <table className="w-full min-w-[560px] text-base">
+              <caption className="sr-only">Leads, calls and conversions by source</caption>
+              <thead className="border-b border-line bg-surface text-left text-sm text-muted">
+                <tr>
+                  <th scope="col" className="px-4 py-2.5 font-medium">Source</th>
+                  <th scope="col" className="px-4 py-2.5 text-right font-medium">Leads</th>
+                  <th scope="col" className="px-4 py-2.5 text-right font-medium">Calls</th>
+                  <th scope="col" className="px-4 py-2.5 text-right font-medium">Converted</th>
+                  <th scope="col" className="px-4 py-2.5 text-right font-medium">Conversion</th>
+                  <th scope="col" className="px-4 py-2.5 text-right font-medium">Monthly fees won</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {rows.map((r) => (
+                  <tr key={r.source}>
+                    <th scope="row" className="px-4 py-2.5 text-left font-medium">{r.source}</th>
+                    <td className="tnum px-4 py-2.5 text-right font-mono">{r.leads}</td>
+                    <td className="tnum px-4 py-2.5 text-right font-mono">{r.calls}</td>
+                    <td className="tnum px-4 py-2.5 text-right font-mono">{r.converted}</td>
+                    <td className="tnum px-4 py-2.5 text-right font-mono">
+                      {r.pct !== null ? `${r.pct}%` : <span title="Fewer than 5 leads: too few to judge">—<span className="sr-only"> (too few to judge)</span></span>}
+                    </td>
+                    <td className="tnum px-4 py-2.5 text-right font-mono">{r.revenueInr !== null ? inr(r.revenueInr) : <span title="No fee on record for these clients">—<span className="sr-only"> (no fee on record)</span></span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t border-line bg-surface">
+                <tr>
+                  <th scope="row" className="px-4 py-2.5 text-left text-sm font-medium text-muted">All sources</th>
+                  <td className="tnum px-4 py-2.5 text-right font-mono font-medium">{totals.leads}</td>
+                  <td className="tnum px-4 py-2.5 text-right font-mono font-medium">{totals.calls}</td>
+                  <td className="tnum px-4 py-2.5 text-right font-mono font-medium">{totals.converted}</td>
+                  <td className="tnum px-4 py-2.5 text-right font-mono font-medium">{totals.leads >= 5 ? `${Math.round((totals.converted / totals.leads) * 100)}%` : "—"}</td>
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
+          </Card>
+        )}
+        {rows.length ? (
+          <p className="mt-2 text-sm text-muted">
+            Counted by the date each lead came in.{small ? " “—” under Conversion: fewer than 5 leads, too few to judge." : ""}
+            {untraced ? ` ${untraced} converted ${untraced === 1 ? "lead has" : "leads have"} no fee on record yet, so ${untraced === 1 ? "it isn't" : "they aren't"} counted in fees won.` : ""}
+          </p>
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
 /* ---------------------------------------------------------------- leads */
 
-function LeadsBoard({ leads, setLeads }: { leads: Lead[]; setLeads: (fn: (l: Lead[]) => Lead[]) => void }) {
+function LeadsBoard({
+  leads,
+  setLeads,
+  calls,
+  setCalls,
+  callers,
+  initialLead,
+}: {
+  leads: Lead[];
+  setLeads: (fn: (l: Lead[]) => Lead[]) => void;
+  calls: SalesCall[];
+  setCalls: (fn: (c: SalesCall[]) => SalesCall[]) => void;
+  callers: string[];
+  initialLead?: string;
+}) {
   const [openId, setOpenId] = useState<string | null>(null);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = isoLocal(new Date());
   const lead = leads.find((l) => l.id === openId);
+  const detailRef = useRef<HTMLElement>(null);
+
+  // A lead named in the address (from a call on Today) opens once the page is in the browser.
+  useEffect(() => {
+    if (initialLead) setOpenId(initialLead);
+  }, [initialLead]);
+
+  // On narrower screens the details sit below the board: bring them into view when a lead opens.
+  useEffect(() => {
+    const el = detailRef.current;
+    if (!openId || !el) return;
+    const r = el.getBoundingClientRect();
+    if (r.top > window.innerHeight - 80 || r.bottom < 0) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [openId]);
 
   const update = (id: string, patch: Partial<Lead>, note?: string) =>
     setLeads((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch, history: note ? [...l.history, { date: today, text: note }] : l.history } : l)));
 
+  const commit = (next: { lead: Lead; call: SalesCall }) => {
+    setLeads((ls) => ls.map((l) => (l.id === next.lead.id ? next.lead : l)));
+    setCalls((cs) => (cs.some((c) => c.id === next.call.id) ? cs.map((c) => (c.id === next.call.id ? next.call : c)) : [...cs, next.call]));
+  };
+
+  if (leads.length === 0) {
+    return (
+      <Empty
+        title="No leads yet"
+        body="When someone applies through your coach page, they appear here as a new lead with every answer kept."
+        action={<Link href="/coach/settings?tab=page" className={buttonClass("secondary")}>Set up your coach page</Link>}
+      />
+    );
+  }
+
+  const now = nowStamp();
+
   return (
     <div className="grid grid-cols-1 gap-5 2xl:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="overflow-x-auto pb-2">
-        <div className="grid min-w-[1120px] grid-cols-6 gap-3">
+      <div className="pb-2 lg:overflow-x-auto">
+        <div className="grid grid-cols-1 gap-3 lg:min-w-[1120px] lg:grid-cols-6">
           {LEAD_STAGES.map((stage) => {
             const items = leads.filter((l) => l.stage === stage);
             return (
@@ -139,10 +430,13 @@ function LeadsBoard({ leads, setLeads }: { leads: Lead[]; setLeads: (fn: (l: Lea
                   </h2>
                   <span className="tnum font-mono text-sm text-muted">{items.length}</span>
                 </header>
-                <ul className="min-h-[200px] space-y-2 p-2">
+                <ul className="space-y-2 p-2 lg:min-h-[200px]">
                   {items.length === 0 ? <li className="px-2 py-4 text-center text-xs text-muted">None</li> : null}
                   {items.map((l) => {
                     const isDue = leadDue(l);
+                    const late = isOverdue(l, today);
+                    const next = upcomingCall(calls, l.id, now);
+                    const awaiting = callAwaitingOutcome(calls, l.id, now);
                     return (
                       <li key={l.id}>
                         <button
@@ -158,6 +452,18 @@ function LeadsBoard({ leads, setLeads }: { leads: Lead[]; setLeads: (fn: (l: Lea
                             <span className="min-w-0 truncate text-base font-medium">{l.name}</span>
                           </span>
                           <span className="mt-1.5 block truncate text-xs text-muted">{l.goal}</span>
+                          {late ? (
+                            <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-tintBrand px-2 py-0.5 text-xs font-semibold text-brandInk">
+                              <Icon name="clock" size={11} /> Follow-up overdue
+                            </span>
+                          ) : null}
+                          {awaiting ? (
+                            <span className="mt-2 block text-xs font-medium text-recovery">Call done: add the outcome</span>
+                          ) : next ? (
+                            <span className="tnum mt-2 block font-mono text-xs text-recovery">
+                              Call {relativeDay(callDate(next)).toLowerCase()} · {callTime(next)}
+                            </span>
+                          ) : null}
                           <span className="mt-2 flex items-center justify-between gap-2 text-xs">
                             <span className="text-muted">{l.source}</span>
                             {l.stage === "Lost" ? (
@@ -179,24 +485,51 @@ function LeadsBoard({ leads, setLeads }: { leads: Lead[]; setLeads: (fn: (l: Lea
         </div>
       </div>
 
-      <aside>
+      <aside ref={detailRef} className="scroll-mt-20">
         {lead ? (
-          <LeadDetail key={lead.id} lead={lead} onUpdate={update} onClose={() => setOpenId(null)} />
+          <LeadDetail
+            key={lead.id}
+            lead={lead}
+            calls={calls.filter((c) => c.leadId === lead.id)}
+            callers={callers}
+            onUpdate={update}
+            onCommit={commit}
+            onClose={() => setOpenId(null)}
+          />
         ) : (
-          <Empty title="Pick a lead" body="Open a card to see its history, log a touch, move it along or convert it to a client." />
+          <Empty title="Pick a lead" body="Open a card to book a call, record how it went, copy a follow-up or move it along." />
         )}
       </aside>
     </div>
   );
 }
 
-function LeadDetail({ lead, onUpdate, onClose }: { lead: Lead; onUpdate: (id: string, patch: Partial<Lead>, note?: string) => void; onClose: () => void }) {
+function LeadDetail({
+  lead,
+  calls,
+  callers,
+  onUpdate,
+  onCommit,
+  onClose,
+}: {
+  lead: Lead;
+  calls: SalesCall[];
+  callers: string[];
+  onUpdate: (id: string, patch: Partial<Lead>, note?: string) => void;
+  onCommit: (next: { lead: Lead; call: SalesCall }) => void;
+  onClose: () => void;
+}) {
   const [note, setNote] = useState("");
   const [lostReason, setLostReason] = useState(LOST_REASONS[0] as string);
+  const [booking, setBooking] = useState(false);
+  const today = isoLocal(new Date());
+  const now = nowStamp();
   const idx = LEAD_STAGES.indexOf(lead.stage);
   const next = LEAD_STAGES[idx + 1];
   const closed = lead.stage === "Converted" || lead.stage === "Lost";
-  const followUp = new Date(Date.now() + 2 * 86400000).toISOString().slice(0, 10);
+  const followUp = addDays(today, 2);
+  const awaiting = closed ? undefined : callAwaitingOutcome(calls, lead.id, now);
+  const upcoming = closed ? undefined : upcomingCall(calls, lead.id, now);
 
   return (
     <Card className="2xl:sticky 2xl:top-20">
@@ -208,7 +541,7 @@ function LeadDetail({ lead, onUpdate, onClose }: { lead: Lead; onUpdate: (id: st
             {lead.goal} · {lead.source}
           </p>
         </div>
-        <button type="button" onClick={onClose} aria-label="Close lead" className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
+        <button type="button" onClick={onClose} aria-label="Close lead" className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
           <Icon name="close" size={15} />
         </button>
       </div>
@@ -216,15 +549,35 @@ function LeadDetail({ lead, onUpdate, onClose }: { lead: Lead; onUpdate: (id: st
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <span className={`rounded-full px-2.5 py-0.5 text-sm font-medium ${STAGE_STYLE[lead.stage].pill}`}>{lead.stage}</span>
         {!closed ? (
-          <span className={`tnum font-mono text-sm ${leadDue(lead) ? "font-medium text-brandInk" : "text-muted"}`}>Follow up {relativeDay(lead.due).toLowerCase()}</span>
+          <span className={`tnum font-mono text-sm ${leadDue(lead) ? "font-medium text-brandInk" : "text-muted"}`}>
+            {isOverdue(lead, today) ? "Overdue: " : ""}Follow up {relativeDay(lead.due).toLowerCase()}
+          </span>
         ) : null}
       </div>
 
-      {!closed ? (
+      {awaiting ? (
+        <CallOutcomeForm call={awaiting} onSave={(outcome, text) => onCommit(applyCallOutcome(lead, awaiting, outcome, text, today))} />
+      ) : !closed ? (
         <div className="mt-4 space-y-2">
+          {upcoming ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-tintInfo px-3 py-2.5">
+              <p className="text-base">
+                <span className="font-medium">Call {relativeDay(callDate(upcoming)).toLowerCase()} at {callTime(upcoming)}</span>
+                <span className="block text-sm text-muted">with {upcoming.owner}</span>
+              </p>
+              <Button variant="secondary" onClick={() => setBooking(true)}>
+                Change
+              </Button>
+            </div>
+          ) : null}
           {next && next !== "Lost" ? (
             <Button className="w-full" onClick={() => onUpdate(lead.id, { stage: next, due: followUp }, next === "Converted" ? "Converted to a client" : `Moved to ${next}`)}>
               {next === "Converted" ? "Convert to client" : `Move to ${next}`}
+            </Button>
+          ) : null}
+          {!upcoming ? (
+            <Button variant="secondary" className="w-full" onClick={() => setBooking(true)}>
+              <Icon name="calendar" size={14} /> Book a call
             </Button>
           ) : null}
           <div className="flex gap-2">
@@ -248,6 +601,8 @@ function LeadDetail({ lead, onUpdate, onClose }: { lead: Lead; onUpdate: (id: st
           Reopen lead
         </Button>
       )}
+
+      {!closed ? <FollowUpCopy lead={lead} /> : null}
 
       <SectionTitle>History</SectionTitle>
       <ol className="space-y-3">
@@ -277,7 +632,191 @@ function LeadDetail({ lead, onUpdate, onClose }: { lead: Lead; onUpdate: (id: st
           Log
         </Button>
       </form>
+
+      {booking ? (
+        <BookCallDialog
+          lead={lead}
+          existing={upcoming}
+          callers={callers}
+          onClose={() => setBooking(false)}
+          onBook={(call) => {
+            onCommit(bookCall(lead, call, today, !!upcoming));
+            setBooking(false);
+          }}
+        />
+      ) : null}
     </Card>
+  );
+}
+
+/** "How did the call go?": four big choices and a note. The outcome moves the lead. */
+function CallOutcomeForm({ call, onSave }: { call: SalesCall; onSave: (outcome: CallOutcome, note: string) => void }) {
+  const [outcome, setOutcome] = useState<CallOutcome | null>(null);
+  const [text, setText] = useState("");
+  return (
+    <form
+      className="mt-4 rounded-lg border border-line p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (outcome) onSave(outcome, text);
+      }}
+    >
+      <fieldset>
+        <legend className="text-md font-semibold">How did the call go?</legend>
+        <p className="text-sm text-muted">
+          {relativeDay(callDate(call))} at {callTime(call)} with {call.owner}
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {OUTCOMES.map((o) => {
+            const on = outcome === o.key;
+            return (
+              <label
+                key={o.key}
+                className={`flex min-h-16 cursor-pointer flex-col justify-center rounded-lg border px-3 py-2 transition-colors duration-[120ms] ease-quiet has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink ${
+                  on ? "border-ink bg-ink text-card" : "border-line bg-card hover:border-strong"
+                }`}
+              >
+                <input type="radio" name={`outcome-${call.id}`} value={o.key} checked={on} onChange={() => setOutcome(o.key)} className="sr-only" />
+                <span className="text-base font-semibold">{o.label}</span>
+                <span className={`text-xs ${on ? "text-card opacity-80" : "text-muted"}`}>{o.hint}</span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+      <label htmlFor={`outcome-note-${call.id}`} className="mb-1.5 mt-3 flex items-baseline gap-1.5 text-sm font-medium">
+        Note <span className="font-normal text-faint">optional</span>
+      </label>
+      <textarea id={`outcome-note-${call.id}`} rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="Budget, start date, what they asked…" className={`${inputClass} py-2`} />
+      <Button type="submit" className="mt-3 w-full" disabled={!outcome}>
+        Save outcome
+      </Button>
+    </form>
+  );
+}
+
+/** Book or move a call: date, time and who takes it. */
+function BookCallDialog({
+  lead,
+  existing,
+  callers,
+  onClose,
+  onBook,
+}: {
+  lead: Lead;
+  existing?: SalesCall;
+  callers: string[];
+  onClose: () => void;
+  onBook: (call: SalesCall) => void;
+}) {
+  const today = isoLocal(new Date());
+  const [date, setDate] = useState(existing ? callDate(existing) : addDays(today, 1));
+  const [time, setTime] = useState(existing ? existing.at.slice(11, 16) : "19:00");
+  const [owner, setOwner] = useState(existing?.owner ?? callers[0] ?? "");
+  const [error, setError] = useState<string | undefined>();
+
+  return (
+    <Dialog title={existing ? `Change the call with ${lead.name}` : `Book a call with ${lead.name}`} onClose={onClose}>
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const at = `${date}T${time}`;
+          if (!date || !time) return setError("Pick a date and a time.");
+          if (at <= nowStamp()) return setError("Pick a time that hasn't passed yet.");
+          onBook({ id: existing?.id ?? `k-${lead.id}-${Date.now()}`, leadId: lead.id, at, owner });
+        }}
+      >
+        <div className="grid grid-cols-2 gap-3">
+          <Field id="call-date" label="Date" error={error}>
+            <input {...describe("call-date", error)} type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} className={`${inputClass} h-10`} />
+          </Field>
+          <Field id="call-time" label="Time">
+            <input id="call-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className={`${inputClass} h-10`} />
+          </Field>
+        </div>
+        {callers.length > 1 ? (
+          <Field id="call-owner" label="Who takes the call">
+            <select id="call-owner" value={owner} onChange={(e) => setOwner(e.target.value)} className={`${inputClass} h-10`}>
+              {callers.map((c, i) => (
+                <option key={c} value={c}>
+                  {c}
+                  {i === 0 ? " (you)" : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : (
+          <p className="text-base text-muted">You take this call.</p>
+        )}
+        <p className="text-sm text-muted">The call shows on Today for that day. Reminders go out once the backend is connected.</p>
+        <div className="flex justify-end gap-2">
+          <Button variant="quiet" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit">{existing ? "Save call" : "Book call"}</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Pick a short WhatsApp follow-up and copy it. If copying is blocked, the text is shown to copy by hand. */
+function FollowUpCopy({ lead }: { lead: Lead }) {
+  const [templateId, setTemplateId] = useState(FOLLOW_UP_TEMPLATES[0]?.id ?? "");
+  const [status, setStatus] = useState<"idle" | "copied" | "blocked">("idle");
+  const template = FOLLOW_UP_TEMPLATES.find((t) => t.id === templateId) ?? FOLLOW_UP_TEMPLATES[0];
+  const text = template ? fillTemplate(template.text, lead) : "";
+
+  const copy = async () => {
+    try {
+      if (!navigator.clipboard) throw new Error("no clipboard");
+      await navigator.clipboard.writeText(text);
+      setStatus("copied");
+    } catch {
+      setStatus("blocked");
+    }
+  };
+
+  return (
+    <div className="mt-5">
+      <label htmlFor={`template-${lead.id}`} className="mb-1.5 block text-sm font-medium">
+        Follow-up message
+      </label>
+      <div className="flex gap-2">
+        <select
+          id={`template-${lead.id}`}
+          value={templateId}
+          onChange={(e) => {
+            setTemplateId(e.target.value);
+            setStatus("idle");
+          }}
+          className={`${inputClass} h-10`}
+        >
+          {FOLLOW_UP_TEMPLATES.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.label}
+            </option>
+          ))}
+        </select>
+        <Button variant="secondary" onClick={copy}>
+          Copy follow-up message
+        </Button>
+      </div>
+      {status === "blocked" ? (
+        <>
+          <label htmlFor={`template-text-${lead.id}`} className="mt-2 block text-sm text-muted">
+            Copying is blocked in this browser. Select the text and copy it yourself.
+          </label>
+          <textarea id={`template-text-${lead.id}`} readOnly rows={3} value={text} onFocus={(e) => e.currentTarget.select()} className={`${inputClass} mt-1 py-2`} />
+        </>
+      ) : (
+        <p className="mt-2 rounded-lg bg-surface px-3 py-2 text-sm text-muted">{text}</p>
+      )}
+      <p className="mt-1 text-sm text-success" role="status">
+        {status === "copied" ? "Copied. Paste it in WhatsApp." : ""}
+      </p>
+    </div>
   );
 }
 
@@ -285,9 +824,8 @@ function LeadDetail({ lead, onUpdate, onClose }: { lead: Lead; onUpdate: (id: st
 
 type PayState = "idle" | "requested" | "paid" | "failed";
 
-function Money({ clients }: { clients: Client[] }) {
+function Money({ clients, pay, setPay }: { clients: Client[]; pay: Record<string, PayState>; setPay: (fn: (p: Record<string, PayState>) => Record<string, PayState>) => void }) {
   const online = useOnline();
-  const [pay, setPay] = useState<Record<string, PayState>>({});
   const renewals = useMemo(
     () =>
       clients
@@ -320,7 +858,7 @@ function Money({ clients }: { clients: Client[] }) {
                   <Avatar name={c.name} size={32} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-base font-medium">{c.name}</p>
-                    <p className="tnum font-mono text-xs text-muted">
+                    <p className="tnum text-xs text-muted">
                       {c.feeInr ? inr(c.feeInr) : "fee not set"} · renews {relativeDay(c.nextRenewal).toLowerCase()}
                     </p>
                   </div>

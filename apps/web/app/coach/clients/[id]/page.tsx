@@ -1,12 +1,27 @@
 import { notFound } from "next/navigation";
 import Link from "next/link";
-import { ProfileTabs } from "@/components/ProfileTabs";
+import { ProfileTabs, type ProfileTab } from "@/components/ProfileTabs";
 import { Icon } from "@/components/icons";
-import { CHECK_INS, CLIENTS, MEASUREMENTS, MESSAGES, PHOTO_SETS, PLANS, SAMPLE_WEEK } from "@/lib/data";
+import { CHECK_INS, COACH, MEASUREMENTS, MESSAGES, PHOTO_SETS, PLANS, SAMPLE_WEEK, STORIES, findClient, findIntake } from "@/lib/data";
+import { isoLocal } from "@/lib/domain";
 
-export default async function ClientPage({ params }: { params: Promise<{ id: string }> }) {
+/** `?tab=intake` opens the Intake tab, e.g. from the AI draft page to record a clearance. */
+const TAB_PARAM: Record<string, ProfileTab> = { intake: "Intake" };
+
+/**
+ * The client's name as the tab title. An unknown id answers "not found" here, before the coach
+ * area's loading screen starts streaming, so the response is a real 404 and not a 200.
+ */
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  const client = findClient((await params).id);
+  if (!client) notFound();
+  return { title: `${client.name} — Arcwell` };
+}
+
+export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
   const { id } = await params;
-  const client = CLIENTS.find((c) => c.id === id);
+  const { tab } = await searchParams;
+  const client = findClient(id);
   if (!client) notFound();
 
   return (
@@ -25,6 +40,11 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
         week={SAMPLE_WEEK}
         measurements={MEASUREMENTS[client.id] ?? []}
         photos={PHOTO_SETS[client.id] ?? []}
+        stories={STORIES.filter((s) => s.clientId === client.id)}
+        coachName={COACH.name}
+        intake={findIntake(client.id) ?? null}
+        initialTab={(tab && TAB_PARAM[tab]) || "Overview"}
+        today={isoLocal(new Date())}
       />
     </>
   );

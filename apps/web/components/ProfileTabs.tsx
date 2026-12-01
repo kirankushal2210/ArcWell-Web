@@ -2,24 +2,32 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { Client, CheckIn, Measurement, Message, PhotoSet, Plan, SAMPLE_WEEK } from "@/lib/data";
-import { goalProgress, inr, journeyView, relativeDay, signed, towardGoal, weightChange } from "@/lib/domain";
+import type { Client, CheckIn, Measurement, Message, PhotoSet, Plan, SAMPLE_WEEK, Story } from "@/lib/data";
+import { goalProgress, inr, journeyView, relativeDay, signed, towardGoal, weightChange, isoLocal } from "@/lib/domain";
 import { JourneyDetail, JourneyTrack } from "./Journey";
-import { AdherenceMeter, Avatar, Button, Card, SectionTitle, StatusBadge, buttonClass } from "./ui";
+import { AdherenceMeter, Avatar, Card, SectionTitle, StatusBadge, buttonClass } from "./ui";
 import { Bars, ProgressRing } from "./charts";
 import { Measurements, PhotoStrip, ReportLink, WeightCard } from "./Progress";
 import { Icon, type IconName } from "./icons";
 import { formatRest } from "@/lib/onboarding";
+import { CONSENT_LABEL, newStory } from "@/lib/stories";
+import { StoryBuilder } from "./StoryBuilder";
+import { useStories } from "./StoryStore";
+import type { IntakeRecord } from "@/lib/data";
+import { intakeRedFlags, isClearedForAI, latestVersion } from "@/lib/intake";
+import { IntakeSummaryCard, IntakeTab, useClearance } from "./IntakeProfile";
 
-const TABS = ["Overview", "Journey", "Progress", "Training", "Nutrition", "Recovery"] as const;
+const TABS = ["Overview", "Intake", "Journey", "Body & photos", "Workouts", "Diet", "Recovery"] as const;
+export type ProfileTab = (typeof TABS)[number];
 
 /** Each pillar keeps its own icon and colour wherever it appears. */
 const TAB_META: Record<(typeof TABS)[number], { icon: IconName; color: string }> = {
   Overview: { icon: "chart", color: "text-ink" },
+  Intake: { icon: "check", color: "text-ink" },
   Journey: { icon: "calendar", color: "text-brandInk" },
-  Progress: { icon: "camera", color: "text-ink" },
-  Training: { icon: "dumbbell", color: "text-training" },
-  Nutrition: { icon: "list", color: "text-nutrition" },
+  "Body & photos": { icon: "camera", color: "text-ink" },
+  Workouts: { icon: "dumbbell", color: "text-training" },
+  Diet: { icon: "list", color: "text-nutrition" },
   Recovery: { icon: "clock", color: "text-recovery" },
 };
 
@@ -31,7 +39,15 @@ export function ProfileTabs({
   week,
   measurements,
   photos,
+  stories: initialStories,
+  coachName,
+  intake,
+  initialTab = "Overview",
+  today,
 }: {
+  intake: IntakeRecord | null;
+  initialTab?: ProfileTab;
+  today: string;
   client: Client;
   plan: Plan | undefined;
   checkIns: CheckIn[];
@@ -39,8 +55,13 @@ export function ProfileTabs({
   week: typeof SAMPLE_WEEK;
   measurements: Measurement[];
   photos: PhotoSet[];
+  stories: Story[];
+  coachName: string;
 }) {
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Overview");
+  const [tab, setTab] = useState<ProfileTab>(initialTab);
+  const [clearance, setClearance] = useClearance(client.id, intake?.clearance ?? null);
+  const latestIntake = latestVersion(intake);
+  const aiBlocked = latestIntake ? !isClearedForAI(intakeRedFlags(latestIntake.answers), clearance, latestIntake.submittedOn) : false;
   const last = client.weights[client.weights.length - 1] ?? null;
   const change = weightChange(client.weights);
   const toward = towardGoal(client.weights, client.targetKg);
@@ -49,6 +70,11 @@ export function ProfileTabs({
   const unreviewed = checkIns.filter((k) => !k.reviewed).length;
   const first = client.name.split(" ")[0];
   const journey = journeyView(client.journey);
+  const [allStories, saveStory] = useStories(initialStories);
+  const story = allStories.find((s) => s.clientId === client.id);
+  const [draft, setDraft] = useState<Story | null>(null);
+  // The client's story opens as it is; without one, a new draft starts from their photos.
+  const openStory = () => setDraft(story ?? newStory(client.id, photos, `s-${client.id}-${Date.now().toString(36)}`, isoLocal(new Date())));
 
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_320px]">
@@ -63,7 +89,7 @@ export function ProfileTabs({
                 <StatusBadge status={client.status} />
               </div>
               <p className="mt-1 text-md text-muted">{client.goal}</p>
-              <p className="tnum mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-sm text-muted">
+              <p className="tnum mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
                 <span>Joined {relativeDay(client.joined)}</span>
                 <span>Check-in {client.checkInDay}</span>
                 <span>{client.email}</span>
@@ -94,7 +120,7 @@ export function ProfileTabs({
                 role="tab"
                 aria-selected={tab === t}
                 onClick={() => setTab(t)}
-                className={`inline-flex shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-base transition-colors duration-[120ms] ease-quiet ${
+                className={`inline-flex min-h-11 shrink-0 items-center gap-2 border-b-2 px-3 py-3 text-base transition-colors duration-[120ms] ease-quiet ${
                   tab === t ? "border-brand font-medium text-ink" : "border-transparent text-muted hover:text-ink"
                 }`}
               >
@@ -105,11 +131,16 @@ export function ProfileTabs({
           </div>
         </Card>
 
+        {tab === "Intake" ? (
+          <IntakeTab record={intake} clearance={clearance} onClear={setClearance} firstName={first ?? "The client"} today={today} />
+        ) : null}
+
         {tab === "Overview" ? (
           <>
+            <IntakeSummaryCard record={intake} clearance={clearance} onOpen={() => setTab("Intake")} />
             <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
               <Card className="py-4">
-                <p className="text-sm text-muted">Adherence, last 4 weeks</p>
+                <p className="text-sm text-muted">Followed plan, last 4 weeks</p>
                 <div className="mt-2">
                   <AdherenceMeter value={client.adherence} size="lg" />
                 </div>
@@ -154,7 +185,7 @@ export function ProfileTabs({
           <JourneyDetail view={journey} startKg={client.weights[0] ?? null} latestKg={last} targetKg={client.targetKg} />
         ) : null}
 
-        {tab === "Progress" ? (
+        {tab === "Body & photos" ? (
           <div className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -171,7 +202,7 @@ export function ProfileTabs({
           </div>
         ) : null}
 
-        {tab === "Training" ? (
+        {tab === "Workouts" ? (
           plan && plan.status !== "none" ? (
             <>
               <div className="mb-4 flex items-baseline justify-between">
@@ -203,12 +234,12 @@ export function ProfileTabs({
           ) : (
             <Card>
               <p className="text-md font-medium">No plan yet</p>
-              <p className="mt-1 text-base text-muted">Build the first block from the Plans screen. Their adherence starts counting from the first session.</p>
+              <p className="mt-1 text-base text-muted">Build the first phase from Plans. Followed-plan tracking starts from their first workout.</p>
             </Card>
           )
         ) : null}
 
-        {tab === "Nutrition" ? (
+        {tab === "Diet" ? (
           <Card>
             <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
               <h2 className="text-lg font-semibold">Calories this week</h2>
@@ -240,14 +271,19 @@ export function ProfileTabs({
         <Card>
           <p className="mb-3 text-md font-semibold">Actions</p>
           <div className="space-y-2">
-            <Button className="w-full">
+            <Link href={`/coach/messages?client=${client.id}`} className={`${buttonClass("primary")} w-full`}>
               <Icon name="message" size={15} /> Message {first}
-            </Button>
-            <RailButton icon="check" label="Review check-in" note={unreviewed ? `${unreviewed} waiting` : undefined} />
-            <RailButton icon="rupee" label="Renew and request payment" />
-            <RailButton icon="list" label="Edit plan" />
+            </Link>
+            <RailButton icon="check" label="Review check-in" note={unreviewed ? `${unreviewed} waiting` : undefined} href={`/coach/check-ins?client=${client.id}`} />
+            <RailButton icon="rupee" label="Renew and request payment" href="/coach/business?tab=money" />
+            <RailButton icon="list" label="Edit plan" href={`/coach/plans?client=${client.id}`} />
             <RailButton icon="send" label="Share progress report" href={`/coach/clients/${client.id}/report`} />
-            <RailButton icon="list" label="AI draft of next block" note="Elite" href={`/coach/clients/${client.id}/ai-draft`} />
+            <button type="button" onClick={openStory} className={`${buttonClass("secondary")} w-full justify-start`}>
+              <Icon name="camera" size={15} className="text-muted" />
+              <span className="flex-1 text-left">{story ? "Open story" : "Make a story"}</span>
+              {story ? <span className="rounded-full bg-surface px-2 text-xs font-medium text-muted">{CONSENT_LABEL[story.consent]}</span> : null}
+            </button>
+            <RailButton icon="list" label="AI draft of the next phase" note={aiBlocked ? "Needs clearance" : "Elite plan"} href={`/coach/clients/${client.id}/ai-draft`} />
           </div>
         </Card>
         <Card>
@@ -268,6 +304,17 @@ export function ProfileTabs({
           </dl>
         </Card>
       </aside>
+      {draft ? (
+        <StoryBuilder
+          story={draft}
+          client={client}
+          measurements={measurements}
+          photoSets={photos}
+          coachName={coachName}
+          onSave={saveStory}
+          onClose={() => setDraft(null)}
+        />
+      ) : null}
     </div>
   );
 }
@@ -284,21 +331,17 @@ function WeekTile({ color, label, value }: { color: string; label: string; value
   );
 }
 
-function RailButton({ icon, label, note, href }: { icon: IconName; label: string; note?: string; href?: string }) {
+function RailButton({ icon, label, note, href }: { icon: IconName; label: string; note?: string; href: string }) {
   const inner = (
     <>
       <Icon name={icon} size={15} className="text-muted" />
-      <span className="flex-1 text-left">{label}</span>
-      {note ? <span className="tnum rounded-full bg-tintBrand px-2 font-mono text-xs text-brandInk">{note}</span> : null}
+      <span className="min-w-0 flex-1 text-left">{label}</span>
+      {note ? <span className="tnum shrink-0 rounded-full bg-tintBrand px-2 text-xs font-medium text-brandInk">{note}</span> : null}
     </>
   );
-  return href ? (
-    <Link href={href} className={`${buttonClass("secondary")} w-full justify-start`}>
+  return (
+    <Link href={href} className={`${buttonClass("secondary")} w-full justify-start !whitespace-normal text-left`}>
       {inner}
     </Link>
-  ) : (
-    <Button variant="secondary" className="w-full justify-start">
-      {inner}
-    </Button>
   );
 }

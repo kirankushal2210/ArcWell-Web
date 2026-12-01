@@ -5,30 +5,24 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Icon, type IconName } from "./icons";
 import { useOnline } from "./hooks";
+import { isActive, navItems, type NavCounts } from "./Sidebar";
 
-const MAIN: { href: string; label: string; icon: IconName }[] = [
-  { href: "/coach/today", label: "Today", icon: "sun" },
-  { href: "/coach", label: "Clients", icon: "users" },
-  { href: "/coach/check-ins", label: "Progress", icon: "chart" },
-  { href: "/coach/messages", label: "Messages", icon: "message" },
-];
+/** Business and the coach's own settings sit behind More; the five daily jobs are one tap away. */
 const MORE: { href: string; label: string; icon: IconName }[] = [
-  { href: "/coach/plans", label: "Plans", icon: "list" },
   { href: "/coach/business", label: "Business", icon: "briefcase" },
-  { href: "/coach/library", label: "Library", icon: "dumbbell" },
   { href: "/coach/settings", label: "Settings", icon: "settings" },
-  { href: "/coach/billing", label: "Plan and billing", icon: "rupee" },
+  { href: "/coach/billing", label: "Your Arcwell plan", icon: "rupee" },
 ];
 
-const active = (path: string, href: string) =>
-  href === "/coach" ? path === "/coach" || path.startsWith("/coach/clients") : path === href || path.startsWith(`${href}/`);
+const active = (path: string, href: string) => isActive(path, { href });
 
-/** Below 1024 px the rail gives way to a bottom tab bar, with the rest behind "More". */
-export function MobileNav() {
+/** Below 1024 px the rail gives way to a bottom tab bar with the same names as the rail. */
+export function MobileNav({ counts }: { counts: NavCounts }) {
   const path = usePathname() ?? "/coach";
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
   const moreActive = MORE.some((m) => active(path, m.href));
+  const MAIN = navItems(counts).filter((i) => i.href !== "/coach/business");
 
   return (
     <>
@@ -46,20 +40,26 @@ export function MobileNav() {
         </div>
       ) : null}
       <nav aria-label="Main" className="material fixed inset-x-0 bottom-0 z-30 border-t border-line bg-[color-mix(in_srgb,var(--card)_90%,transparent)] pb-[env(safe-area-inset-bottom)] backdrop-blur-md lg:hidden print:hidden">
-        <ul className="grid grid-cols-5">
+        <ul className="grid grid-cols-6">
           {MAIN.map((m) => {
-            const on = active(path, m.href);
+            const on = isActive(path, m);
             return (
               <li key={m.href}>
-                <Link href={m.href} aria-current={on ? "page" : undefined} className={`flex flex-col items-center gap-0.5 py-2 text-2xs ${on ? "font-medium text-brandInk" : "text-muted"}`}>
-                  <Icon name={m.icon} size={20} />
+                <Link href={m.href} aria-current={on ? "page" : undefined} className={`relative flex min-h-14 flex-col items-center justify-center gap-0.5 py-1.5 text-2xs ${on ? "font-semibold text-brandInk" : "text-muted"}`}>
+                  <Icon name={m.icon} size={21} />
                   {m.label}
+                  {m.badge ? (
+                    <span className="tnum absolute right-[calc(50%-20px)] top-1 grid h-4 min-w-4 place-items-center rounded-full bg-brand px-1 font-mono text-2xs leading-none text-onBrand">
+                      {m.badge}
+                      <span className="sr-only"> waiting</span>
+                    </span>
+                  ) : null}
                 </Link>
               </li>
             );
           })}
           <li>
-            <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls="more-menu" className={`flex w-full flex-col items-center gap-0.5 py-2 text-2xs ${open || moreActive ? "font-medium text-brandInk" : "text-muted"}`}>
+            <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls="more-menu" className={`flex min-h-14 w-full flex-col items-center justify-center gap-0.5 py-1.5 text-2xs ${open || moreActive ? "font-semibold text-brandInk" : "text-muted"}`}>
               <Icon name="more" size={20} className="[stroke-width:3]" />
               More
             </button>

@@ -13,16 +13,24 @@ import { LineChart } from "./charts";
  * Ctrl/Cmd+Enter sends and marks reviewed, Esc leaves the reply box, ? lists the keys.
  * Bulk mark-reviewed only changes state; it never sends a reply.
  */
-export function CheckInReview({ checkIns, clients }: { checkIns: CheckIn[]; clients: Client[] }) {
+export function CheckInReview({ checkIns, clients, initialClientId }: { checkIns: CheckIn[]; clients: Client[]; initialClientId?: string }) {
   const [reviewedIds, setReviewedIds] = useState<Set<string>>(() => new Set(checkIns.filter((k) => k.reviewed).map((k) => k.id)));
   const isReviewed = useCallback((k: CheckIn) => reviewedIds.has(k.id), [reviewedIds]);
   const queue = useMemo(() => queueOrder(checkIns, isReviewed), [checkIns, isReviewed]);
   const waiting = queue.filter((k) => !isReviewed(k));
   const done = queue.filter(isReviewed);
 
-  const [activeId, setActiveId] = useState(waiting[0]?.id ?? queue[0]?.id);
+  // Opened from a client's profile (`?client=`): their waiting check-in, else their latest one.
+  const [activeId, setActiveId] = useState(
+    () =>
+      waiting.find((k) => k.clientId === initialClientId)?.id ??
+      done.find((k) => k.clientId === initialClientId)?.id ??
+      waiting[0]?.id ??
+      queue[0]?.id,
+  );
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [showDone, setShowDone] = useState(false);
+  // A reviewed check-in opened from a profile shows the reviewed list too, so it is visible.
+  const [showDone, setShowDone] = useState(() => done.some((k) => k.id === activeId));
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [sent, setSent] = useState<Record<string, string>>({});
   const [help, setHelp] = useState(false);
@@ -195,7 +203,7 @@ export function CheckInReview({ checkIns, clients }: { checkIns: CheckIn[]; clie
               <Avatar name={active.clientName} size={48} />
               <div className="min-w-0 flex-1">
                 <p className="text-xl font-semibold tracking-[-0.015em]">{active.clientName}</p>
-                <p className="tnum font-mono text-sm text-muted">
+                <p className="tnum text-sm text-muted">
                   Week {active.week} · submitted {relativeDay(active.submittedAt)}
                 </p>
               </div>
@@ -217,7 +225,7 @@ export function CheckInReview({ checkIns, clients }: { checkIns: CheckIn[]; clie
                 <p className="tnum font-mono text-lg font-medium">{active.weightKg ? `${active.weightKg} kg` : "—"}</p>
               </div>
               <div>
-                <p className="mb-1 text-sm text-muted">Plan adherence</p>
+                <p className="mb-1 text-sm text-muted">Followed plan</p>
                 <AdherenceMeter value={client?.adherence ?? null} />
               </div>
               <div>
@@ -317,7 +325,7 @@ export function CheckInReview({ checkIns, clients }: { checkIns: CheckIn[]; clie
                 </div>
               ) : null}
             </Card>
-            <button type="button" onClick={() => setHelp(true)} className="flex items-center gap-2 text-sm text-muted hover:text-ink">
+            <button type="button" onClick={() => setHelp(true)} className="flex min-h-10 items-center gap-2 text-sm text-muted hover:text-ink [@media(pointer:coarse)]:hidden">
               <Kbd>?</Kbd> Keyboard shortcuts
             </button>
           </div>
@@ -379,10 +387,10 @@ function QueueGroup({
                 <Avatar name={k.clientName} size={32} />
                 <span className="min-w-0 flex-1">
                   <span className={`block truncate text-base ${done ? "text-muted" : "font-medium"}`}>{k.clientName}</span>
-                  <span className="tnum flex items-center gap-2 whitespace-nowrap font-mono text-xs text-muted">
-                    Week {k.week} · {relativeDay(k.submittedAt)}
+                  <span className="tnum flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap text-sm text-muted">
+                    <span className="truncate">Week {k.week} · {relativeDay(k.submittedAt)}</span>
                     {k.photos ? (
-                      <span className="inline-flex items-center gap-0.5">
+                      <span className="inline-flex shrink-0 items-center gap-0.5">
                         <Icon name="camera" size={11} />
                         {k.photos}
                         <span className="sr-only"> photos</span>
@@ -393,9 +401,9 @@ function QueueGroup({
                 {done ? (
                   <Icon name="check" size={14} className="text-success" />
                 ) : overdue ? (
-                  <span className="rounded-full bg-brand px-1.5 py-0.5 text-2xs font-medium text-onBrand">Overdue</span>
+                  <span className="shrink-0 rounded-full bg-tintBrand px-2 py-0.5 text-xs font-semibold text-brandInk">Overdue</span>
                 ) : (
-                  <span className="h-2 w-2 rounded-full bg-brand" aria-label="Not reviewed" />
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-brand" aria-label="Not reviewed" />
                 )}
               </button>
             </li>
@@ -425,7 +433,7 @@ function ShortcutHelp({ onClose }: { onClose: () => void }) {
           <h2 id="kb-title" className="text-lg font-semibold">
             Keyboard shortcuts
           </h2>
-          <button ref={ref} type="button" onClick={onClose} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
+          <button ref={ref} type="button" onClick={onClose} aria-label="Close" className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
             <Icon name="close" size={16} />
           </button>
         </div>

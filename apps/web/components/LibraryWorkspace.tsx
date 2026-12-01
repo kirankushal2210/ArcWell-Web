@@ -4,10 +4,15 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Client, Exercise, Food, Recipe } from "@/lib/data";
 import { dietTargets, dietTotals, searchFoods, type DietItem } from "@/lib/domain";
 import { Button, Card, Empty, Pills, inputClass } from "./ui";
+import { Dialog, Tabs } from "./controls";
 import { Icon } from "./icons";
+import { DownloadPdfButton } from "./PlanPrint";
+import { DIET_PRINT_KEY, SAMPLE_DIET_DAY, type DietDay } from "@/lib/print";
+import { foodConflict, type BuilderIntake } from "@/lib/intake";
+import { IntakeLine } from "./IntakeLine";
 
-type Tab = "exercises" | "foods" | "recipes" | "diet";
-const TABS: Record<Tab, string> = { exercises: "Exercises", foods: "Indian foods", recipes: "Recipes", diet: "Diet builder" };
+type Tab = "exercises" | "foods" | "recipes";
+const TABS: Record<Tab, string> = { exercises: "Exercises", foods: "Indian foods", recipes: "Recipes" };
 
 const REGION: Record<string, string> = {
   Quadriceps: "Legs",
@@ -32,23 +37,17 @@ const REGION_STYLE: Record<string, string> = {
 const MUSCLES = ["Quadriceps", "Hamstrings", "Glutes", "Chest", "Shoulders", "Lats", "Upper back", "Traps", "Grip", "Abdominals", "Full body"];
 const EQUIPMENT = ["Barbell", "Dumbbell", "Kettlebell", "Cable", "Machine", "Bodyweight", "Band"];
 
-export function LibraryWorkspace({ exercises, foods, recipes, clients, slots }: { exercises: Exercise[]; foods: Food[]; recipes: Recipe[]; clients: Client[]; slots: readonly string[] }) {
+/** The exercise and food library: what workouts and diet plans are built from. Part of Plans. */
+export function LibraryWorkspace({ exercises, foods, recipes }: { exercises: Exercise[]; foods: Food[]; recipes: Recipe[] }) {
   const [tab, setTab] = useState<Tab>("exercises");
   const [lib, setLib] = useState(exercises);
   const [foodList, setFoodList] = useState(foods);
   return (
     <div>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-semibold tracking-[-0.03em]">Library</h1>
-          <p className="mt-1 text-md text-muted">Exercises with demos, Indian foods by household measure, recipes, and a diet builder</p>
-        </div>
-        <Pills<Tab> value={tab} onChange={setTab} label="Library sections" options={(Object.keys(TABS) as Tab[]).map((k) => ({ key: k, label: TABS[k] }))} />
-      </div>
+      <Tabs<Tab> value={tab} onChange={setTab} label="Library sections" options={(Object.keys(TABS) as Tab[]).map((k) => ({ key: k, label: TABS[k] }))} />
       {tab === "exercises" ? <Exercises items={lib} onAdd={(e) => setLib((l) => [e, ...l])} onUpdate={(e) => setLib((l) => l.map((x) => (x.name === e.name ? e : x)))} /> : null}
       {tab === "foods" ? <Foods items={foodList} onAdd={(f) => setFoodList((l) => [f, ...l])} /> : null}
       {tab === "recipes" ? <Recipes items={recipes} /> : null}
-      {tab === "diet" ? <DietBuilder foods={foodList} clients={clients} slots={slots} /> : null}
     </div>
   );
 }
@@ -75,7 +74,7 @@ function Exercises({ items, onAdd, onUpdate }: { items: Exercise[]; onAdd: (e: E
           <Icon name="plus" size={14} /> Add your own exercise
         </Button>
       </div>
-      <p className="tnum mb-3 font-mono text-sm text-muted">
+      <p className="tnum mb-3 text-sm text-muted">
         {shown.length} shown · {withDemo} of {items.length} have a demo · clients see a “How to do this” button on every exercise in their app
       </p>
       {shown.length === 0 ? (
@@ -427,16 +426,24 @@ function Recipes({ items }: { items: Recipe[] }) {
 
 /* ----------------------------------------------------------- diet builder */
 
-type Day = Record<string, DietItem[]>;
+type Day = DietDay;
 
-const SAMPLE_DAY: Day = {
-  Breakfast: [{ foodId: "poha", qty: 1 }, { foodId: "egg", qty: 2 }, { foodId: "chai", qty: 1 }],
-  Lunch: [{ foodId: "roti", qty: 2 }, { foodId: "dal", qty: 1 }, { foodId: "mixed-veg", qty: 1 }, { foodId: "curd", qty: 1 }],
-  "Evening snack": [{ foodId: "sprouts", qty: 1 }, { foodId: "buttermilk", qty: 1 }],
-  Dinner: [{ foodId: "rice", qty: 1 }, { foodId: "chicken-curry", qty: 1 }, { foodId: "salad", qty: 1 }],
-};
+// Shared with the printable diet plan, which falls back to the same sample day.
+const SAMPLE_DAY: Day = SAMPLE_DIET_DAY;
 
-function DietBuilder({ foods, clients, slots }: { foods: Food[]; clients: Client[]; slots: readonly string[] }) {
+/** Plans → Diet plans: build a client's day meal by meal, with live totals against targets. */
+export function DietBuilder({
+  foods,
+  clients,
+  slots,
+  intakes = {},
+}: {
+  foods: Food[];
+  clients: Client[];
+  slots: readonly string[];
+  /** Each client's intake, boiled down for the header. Missing when they haven't filled it. */
+  intakes?: Record<string, BuilderIntake | null>;
+}) {
   const eligible = clients.filter((c) => c.weights.length > 0);
   const [clientId, setClientId] = useState(eligible[0]?.id ?? "");
   const client = clients.find((c) => c.id === clientId);
@@ -446,6 +453,9 @@ function DietBuilder({ foods, clients, slots }: { foods: Food[]; clients: Client
   const [notice, setNotice] = useState("");
   const all = slots.flatMap((s) => day[s] ?? []);
   const totals = dietTotals(all, foods);
+  const intake = intakes[clientId] ?? null;
+  // Foods in the day that clash with the client's diet type or allergies, named once each.
+  const clashes = [...new Set(all.map((it) => foods.find((f) => f.id === it.foodId)).map((f) => (f ? foodConflict(f, intake?.diet ?? null) : null)).filter((x): x is string => !!x))];
 
   const setSlot = (slot: string, items: DietItem[]) => {
     setDay((d) => ({ ...d, [slot]: items }));
@@ -467,6 +477,7 @@ function DietBuilder({ foods, clients, slots }: { foods: Food[]; clients: Client
                 </option>
               ))}
             </select>
+            <IntakeLine clientId={clientId} info={intake} warning={clashes.length ? clashes.join("; ") : null} />
           </div>
           <Button variant="secondary" onClick={() => setDay(SAMPLE_DAY)}>
             Start from a sample Indian day
@@ -506,6 +517,20 @@ function DietBuilder({ foods, clients, slots }: { foods: Food[]; clients: Client
           >
             Save to {client?.name.split(" ")[0] ?? "client"}&apos;s plan
           </Button>
+          <div className="mt-2 [&>a]:w-full [&>span>button]:w-full [&>span]:block">
+            <DownloadPdfButton
+              href={`/coach/plans/diet/${clientId}/print`}
+              disabledReason={!client ? "Pick a client to download a PDF." : all.length === 0 ? "Add at least one food to download this day as a PDF." : undefined}
+              onPrepare={() => {
+                // The day lives only on this page, so the print tab gets it from here.
+                try {
+                  window.sessionStorage.setItem(DIET_PRINT_KEY(clientId), JSON.stringify(day));
+                } catch {
+                  // Without storage the print tab shows the sample day and says so.
+                }
+              }}
+            />
+          </div>
           {notice ? (
             <p role="status" className="mt-3 flex gap-2 rounded-lg bg-tintSuccess px-3 py-2 text-sm text-success">
               <Icon name="check" size={14} className="mt-0.5 shrink-0" /> {notice}
@@ -577,7 +602,7 @@ function MealSlot({ slot, items, foods, onChange }: { slot: string; items: DietI
               <Button variant="quiet" className="px-2" onClick={() => setPicking({ mode: "swap", index: i })}>
                 Swap
               </Button>
-              <button type="button" onClick={() => onChange(items.filter((_, k) => k !== i))} aria-label={`Remove ${f.name}`} className="grid h-7 w-7 place-items-center rounded-md text-faint hover:bg-surface hover:text-ink">
+              <button type="button" onClick={() => onChange(items.filter((_, k) => k !== i))} aria-label={`Remove ${f.name}`} className="grid h-10 w-10 shrink-0 place-items-center rounded-md text-faint hover:bg-surface hover:text-ink">
                 <Icon name="close" size={14} />
               </button>
             </li>
@@ -607,7 +632,7 @@ function MealSlot({ slot, items, foods, onChange }: { slot: string; items: DietI
 
 function StepButton({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" onClick={onClick} aria-label={label} className="grid h-7 w-7 place-items-center rounded-md border border-line text-md transition-colors duration-[120ms] ease-quiet hover:border-strong active:scale-95">
+    <button type="button" onClick={onClick} aria-label={label} className="grid h-10 w-10 place-items-center rounded-md border border-line text-md transition-colors duration-[120ms] ease-quiet hover:border-strong active:scale-95">
       {children}
     </button>
   );
@@ -660,28 +685,4 @@ function FieldRow({ id, label, children }: { id: string; label: string; children
     </div>
   );
 }
-
-function Dialog({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    ref.current?.querySelector<HTMLElement>("input, select, textarea, button")?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-[color-mix(in_srgb,var(--text)_50%,transparent)] p-6" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
-      <div ref={ref} className={`w-full ${wide ? "max-w-3xl" : "max-w-md"} rounded-xl border border-line bg-card p-6 shadow-md`} onClick={(e) => e.stopPropagation()}>
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="grid h-8 w-8 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
-            <Icon name="close" size={16} />
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
-  );
-}
-
 

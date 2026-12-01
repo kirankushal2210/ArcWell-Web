@@ -109,15 +109,19 @@ const r = rng(42);
 const pick = <T,>(arr: readonly T[]) => arr[Math.floor(r() * arr.length)];
 const between = (a: number, b: number) => a + Math.floor(r() * (b - a + 1));
 
+/** A local calendar date as yyyy-mm-dd. Not toISOString(): that is UTC, a day early before 5:30 am IST. */
+function localIso(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 function isoDaysAgo(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() - days);
-  return d.toISOString().slice(0, 10);
+  return localIso(d);
 }
 function isoDaysAhead(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  return localIso(d);
 }
 
 /**
@@ -156,7 +160,7 @@ export const CLIENTS: Client[] = NAMES.map((name, i) => {
   }
   const adherence = hasPlan ? between(35, 100) : null;
   const REASONS = [
-    "Adherence dropped this week",
+    "Skipped more workouts this week",
     "No check-in for 6 days",
     "Check-in to review",
     "Missed two sessions",
@@ -199,12 +203,33 @@ export const CLIENTS: Client[] = NAMES.map((name, i) => {
   };
 });
 
+/** Copies of the sample clients have ids like `c07x3`: copy 3 of client c07. */
+const COPY_ID = /x\d+$/;
+
+/**
+ * The sample clients repeated up to `count` rows, for proving the clients table at scale
+ * (open `/coach?scale=500`). Copies keep the source's details and open its profile.
+ */
+export function clientsAtScale(count: number): Client[] {
+  const rows: Client[] = [];
+  for (let k = 0; rows.length < count; k += 1) {
+    for (const c of CLIENTS) {
+      if (rows.length >= count) break;
+      rows.push(k === 0 ? c : { ...c, id: `${c.id}x${k}`, name: `${c.name} (copy ${k})` });
+    }
+  }
+  return rows;
+}
+
+/** A client by id; a scale-test copy resolves to the client it was copied from. */
+export const findClient = (id: string): Client | undefined => CLIENTS.find((c) => c.id === id.replace(COPY_ID, ""));
+
 const QUESTIONS = [
   ["How did training feel this week?", "Strong on the first two sessions, the third felt heavy."],
   ["Sleep average?", "6h 20m — two late nights."],
   ["Steps per day?", "About 7,500 on average."],
   ["Anything hurt?", "Left knee a little sore after squats."],
-  ["How was the diet adherence?", "Good, except Saturday dinner out."],
+  ["Did you follow the diet this week?", "Mostly, except Saturday dinner out."],
 ] as const;
 
 export const CHECK_INS: CheckIn[] = CLIENTS.filter((c) => c.lastCheckIn).map((c, i) => ({
@@ -612,3 +637,461 @@ export const TEAM_ACTIVITY: Activity[] = [
   { id: "a4", who: "Anjali Rao", what: "assigned 3 clients to Meenakshi Iyer", at: isoDaysAgo(5) },
   { id: "a5", who: "Meenakshi Iyer", what: "reviewed the week 4 check-in", client: "Sneha Kulkarni", at: isoDaysAgo(6) },
 ];
+
+/* ------------------------------------------------------------- coach page */
+
+/** Sections of the coach's public page that the coach can reorder and hide. */
+export type PageSectionKey = "about" | "results" | "how" | "packages" | "faq";
+
+/** Application questions the coach can add on top of the fixed ones. */
+export type ExtraQuestionKey = "weight" | "experience" | "diet" | "budget" | "start" | "why";
+
+export type CoachPackage = { name: string; weeks: number; priceInr: number; includes: string[] };
+
+export type CoachPage = {
+  /** The address: /c/{handle}. */
+  handle: string;
+  published: boolean;
+  headline: string;
+  promise: string;
+  bio: string;
+  qualifications: string[];
+  focus: string[];
+  sections: { key: PageSectionKey; shown: boolean }[];
+  packages: CoachPackage[];
+  faq: { q: string; a: string }[];
+  questions: { key: ExtraQuestionKey; on: boolean; required: boolean }[];
+  /** What the thank-you screen promises, e.g. "within a day". */
+  replyWithin: string;
+};
+
+/** Anjali's public page. The backend later stores one per coach. */
+export const COACH_PAGE: CoachPage = {
+  handle: "anjali-rao",
+  published: true,
+  headline: "Strength and fat-loss coaching for busy professionals",
+  promise: "A plan built around your work hours and home food, and a coach who checks your logs every week.",
+  bio: "I've coached working professionals for six years, mostly online. My clients train three or four days a week, eat what their family eats, and track every session in the Arcwell app so we both see what's working.",
+  qualifications: ["ACE Certified Personal Trainer", "Precision Nutrition Level 1", "6 years coaching online"],
+  focus: ["Fat loss", "Strength", "PCOS-friendly training", "Postpartum return to training"],
+  sections: [
+    { key: "about", shown: true },
+    { key: "results", shown: true },
+    { key: "how", shown: true },
+    { key: "packages", shown: true },
+    { key: "faq", shown: true },
+  ],
+  packages: [
+    { name: "Transformation", weeks: 12, priceInr: 9000, includes: ["Training and diet plan", "Weekly check-in review", "Chat in the Arcwell app"] },
+    { name: "Transformation plus", weeks: 16, priceInr: 14000, includes: ["Everything in Transformation", "Fortnightly video call", "Maintenance plan at the end"] },
+  ],
+  faq: [
+    { q: "Do I need a gym?", a: "No. I plan for home with a few dumbbells, or for a gym, depending on what you have." },
+    { q: "Will I have to eat differently from my family?", a: "No. Your diet is built from Indian home food in normal household portions." },
+    { q: "How do we stay in touch?", a: "Through the Arcwell app: you log workouts and meals, send a weekly check-in, and message me there." },
+  ],
+  questions: [
+    { key: "weight", on: true, required: false },
+    { key: "experience", on: true, required: true },
+    { key: "diet", on: true, required: true },
+    { key: "budget", on: false, required: false },
+    { key: "start", on: true, required: false },
+    { key: "why", on: true, required: false },
+  ],
+  replyWithin: "within a day",
+};
+
+/* ------------------------------------------------------ transformation stories */
+
+export type StoryTemplate = "before-after" | "numbers" | "timeline" | "quote";
+/** How the client is named on the card. */
+export type StoryPrivacy = "first-name" | "initials" | "anonymous";
+/** The client's answer in the Arcwell app. Only "granted" lets a story leave Arcwell. */
+export type StoryConsent = "not-asked" | "asked" | "granted" | "declined";
+/** One progress photo: the day it was taken and the angle. */
+export type StoryPhoto = { date: string; angle: string };
+
+export type Story = {
+  id: string;
+  clientId: string;
+  template: StoryTemplate;
+  before: StoryPhoto | null;
+  after: StoryPhoto | null;
+  privacy: StoryPrivacy;
+  blurFaces: boolean;
+  /** The client's words, typed by the coach from a check-in or message. Empty for none. */
+  quote: string;
+  consent: StoryConsent;
+  askedOn?: string;
+  answeredOn?: string;
+  onCoachPage: boolean;
+  createdOn: string;
+};
+
+/** Sample stories, one per consent state. Photos point at each client's real photo-set dates. */
+const firstAndLastFront = (clientId: string): { before: StoryPhoto | null; after: StoryPhoto | null } => {
+  const sets = PHOTO_SETS[clientId] ?? [];
+  const a = sets[0];
+  const b = sets[sets.length - 1];
+  return { before: a ? { date: a.date, angle: "Front" } : null, after: b && b !== a ? { date: b.date, angle: "Front" } : null };
+};
+
+export const STORIES: Story[] = [
+  {
+    id: "s01",
+    clientId: "c06",
+    template: "before-after",
+    ...firstAndLastFront("c06"),
+    privacy: "first-name",
+    blurFaces: true,
+    quote: "I eat the same dal and roti as my family and I'm still lighter than I've been in years.",
+    consent: "granted",
+    askedOn: isoDaysAgo(30),
+    answeredOn: isoDaysAgo(29),
+    onCoachPage: true,
+    createdOn: isoDaysAgo(31),
+  },
+  {
+    id: "s02",
+    clientId: "c09",
+    template: "numbers",
+    ...firstAndLastFront("c09"),
+    privacy: "initials",
+    blurFaces: true,
+    quote: "",
+    consent: "granted",
+    askedOn: isoDaysAgo(6),
+    answeredOn: isoDaysAgo(5),
+    onCoachPage: false,
+    createdOn: isoDaysAgo(7),
+  },
+  {
+    id: "s03",
+    clientId: "c02",
+    template: "before-after",
+    ...firstAndLastFront("c02"),
+    privacy: "first-name",
+    blurFaces: false,
+    quote: "",
+    consent: "asked",
+    askedOn: isoDaysAgo(19),
+    onCoachPage: false,
+    createdOn: isoDaysAgo(19),
+  },
+  {
+    id: "s04",
+    clientId: "c05",
+    template: "timeline",
+    ...firstAndLastFront("c05"),
+    privacy: "first-name",
+    blurFaces: true,
+    quote: "",
+    consent: "declined",
+    askedOn: isoDaysAgo(40),
+    answeredOn: isoDaysAgo(38),
+    onCoachPage: false,
+    createdOn: isoDaysAgo(41),
+  },
+];
+
+/* ---------------------------------------------------------- sales pipeline */
+
+/** How a sales call ended. Recorded by whoever took the call. */
+export type CallOutcome = "converted" | "follow-up" | "not-a-fit" | "no-show";
+
+/** A sales call booked on a lead. `at` is a local date and time, yyyy-mm-ddThh:mm. */
+export type SalesCall = {
+  id: string;
+  leadId: string;
+  at: string;
+  /** Who takes the call: the owner or an assistant, by name. */
+  owner: string;
+  outcome?: CallOutcome;
+  note?: string;
+};
+
+/** Leads closed in earlier weeks, so conversion by source has enough history to read. */
+export const PAST_LEADS: Lead[] = [
+  { id: "l10", name: "Aisha Khan", source: "Instagram", stage: "Converted", due: isoDaysAgo(40), goal: "Fat loss + tone", history: [{ date: isoDaysAgo(52), text: "DM from a transformation reel" }, { date: isoDaysAgo(48), text: "Discovery call" }, { date: isoDaysAgo(41), text: "Paid the first month" }] },
+  { id: "l11", name: "Harsha Vardhan", source: "Instagram", stage: "Converted", due: isoDaysAgo(60), goal: "Build muscle", history: [{ date: isoDaysAgo(70), text: "Comment on a reel" }, { date: isoDaysAgo(66), text: "Discovery call" }, { date: isoDaysAgo(61), text: "Paid the first month" }] },
+  { id: "l12", name: "Mohit Arora", source: "Instagram", stage: "Lost", due: isoDaysAgo(35), goal: "Lose 10 kg", lostReason: "Price", history: [{ date: isoDaysAgo(44), text: "Story reply" }, { date: isoDaysAgo(40), text: "Sent pricing on WhatsApp" }, { date: isoDaysAgo(35), text: "Said it is too expensive for now" }] },
+  { id: "l13", name: "Zoya Mirza", source: "Instagram", stage: "Lost", due: isoDaysAgo(20), goal: "Get toned", lostReason: "Not a fit", history: [{ date: isoDaysAgo(27), text: "DM from an ad" }, { date: isoDaysAgo(22), text: "Discovery call: wants a gym trainer in person" }] },
+  { id: "l14", name: "Varun Malhotra", source: "Website", stage: "Converted", due: isoDaysAgo(50), goal: "Recomposition", history: [{ date: isoDaysAgo(62), text: "Filled the website form" }, { date: isoDaysAgo(58), text: "Discovery call" }, { date: isoDaysAgo(51), text: "Started coaching" }] },
+  { id: "l15", name: "Prakash Iyer", source: "Website", stage: "Lost", due: isoDaysAgo(30), goal: "Lose 5 kg", lostReason: "No reply", history: [{ date: isoDaysAgo(38), text: "Filled the website form" }, { date: isoDaysAgo(34), text: "Intro message sent" }] },
+  { id: "l16", name: "Gauri Kulkarni", source: "Website", stage: "Lost", due: isoDaysAgo(24), goal: "Get stronger", lostReason: "Not ready", history: [{ date: isoDaysAgo(33), text: "Filled the website form" }, { date: isoDaysAgo(29), text: "Discovery call" }] },
+  { id: "l17", name: "Neha Singh", source: "Referral", stage: "Converted", due: isoDaysAgo(45), goal: "Run 10 km", history: [{ date: isoDaysAgo(55), text: "Referred by Kavya Iyer" }, { date: isoDaysAgo(50), text: "Discovery call" }, { date: isoDaysAgo(46), text: "Paid the first month" }] },
+];
+
+/** Sample calls: one later today, one tomorrow, one yesterday still without an outcome, and past ones. */
+export const SALES_CALLS: SalesCall[] = [
+  { id: "k1", leadId: "l1", at: `${isoDaysAhead(1)}T19:00`, owner: "Anjali Rao" },
+  { id: "k2", leadId: "l2", at: `${isoDaysAhead(0)}T18:30`, owner: "Rehan Siddiqui" },
+  { id: "k3", leadId: "l6", at: `${isoDaysAgo(1)}T17:00`, owner: "Anjali Rao" },
+  { id: "k4", leadId: "l4", at: `${isoDaysAgo(9)}T19:30`, owner: "Anjali Rao", outcome: "follow-up", note: "Wants to try a week first" },
+  { id: "k5", leadId: "l7", at: `${isoDaysAgo(8)}T12:00`, owner: "Meenakshi Iyer", outcome: "follow-up", note: "Starting a trial week" },
+  { id: "k6", leadId: "l9", at: `${isoDaysAgo(18)}T20:00`, owner: "Anjali Rao", outcome: "follow-up", note: "Thinking about the price" },
+  { id: "k7", leadId: "l10", at: `${isoDaysAgo(48)}T18:00`, owner: "Anjali Rao", outcome: "converted" },
+  { id: "k8", leadId: "l11", at: `${isoDaysAgo(66)}T19:00`, owner: "Rehan Siddiqui", outcome: "converted" },
+  { id: "k9", leadId: "l13", at: `${isoDaysAgo(22)}T17:30`, owner: "Anjali Rao", outcome: "not-a-fit", note: "Wants a trainer in person" },
+  { id: "k10", leadId: "l14", at: `${isoDaysAgo(58)}T19:00`, owner: "Anjali Rao", outcome: "converted" },
+  { id: "k11", leadId: "l16", at: `${isoDaysAgo(29)}T18:00`, owner: "Meenakshi Iyer", outcome: "follow-up", note: "Will decide after exams" },
+  { id: "k12", leadId: "l17", at: `${isoDaysAgo(50)}T07:30`, owner: "Anjali Rao", outcome: "converted" },
+];
+
+/** The coach's monthly income goal. Editable on Business → Overview. */
+export const COACH_GOAL = { monthlyInr: 100000 };
+
+/* ------------------------------------------------------------------ intake (Phase 17) */
+
+export type DietType = "veg" | "egg" | "non-veg" | "jain" | "vegan";
+export type InjuryArea = "neck" | "shoulder" | "elbow" | "wrist" | "upper back" | "lower back" | "hip" | "knee" | "ankle";
+export type ParqKey = "heart" | "chestActive" | "chestRest" | "dizzy" | "boneJoint" | "bpMedicine" | "doctorSaidNo";
+
+export type Injury = {
+  area: InjuryArea;
+  side?: "left" | "right" | "both";
+  /** In the client's words, e.g. "2023, playing cricket". */
+  when: string;
+  /** Pain right now, 0 to 10. */
+  pain: number;
+  note?: string;
+};
+
+/**
+ * What the client answers in the Arcwell app when they join. Basics, health, readiness and
+ * injuries are always asked; diet, lifestyle, training and goal can be switched off by the coach.
+ */
+export type IntakeAnswers = {
+  basics: { dob: string; heightCm: number; weightKg: number; sex: "female" | "male" | "other"; occupation: string; city: string };
+  health: {
+    conditions: ("diabetes" | "thyroid" | "pcos" | "bp" | "heart")[];
+    otherCondition?: string;
+    medication: string;
+    pregnancy: "no" | "pregnant" | "postpartum";
+    postpartumMonths?: number;
+    surgeries: string;
+  };
+  readiness: Record<ParqKey, boolean>;
+  injuries: Injury[];
+  diet?: { type: DietType; allergies: string[]; dislikes: string[]; mealsPerDay: number; fastingDays: string[] };
+  lifestyle?: { sleepHours: number; steps: number; shift: "day" | "night" | "rotating"; stress: 1 | 2 | 3 | 4 | 5; alcohol: "never" | "sometimes" | "weekly"; smoking: boolean };
+  training?: { experience: string; where: "home" | "gym"; homeKit: string[]; daysPerWeek: number; sessionMinutes: number };
+  goal?: { goal: string; target: string; deadline: string; whyNow: string };
+  custom?: { question: string; answer: string }[];
+};
+
+/** One complete set of answers. Updates add a version; earlier ones stay as history. */
+export type IntakeVersion = { submittedOn: string; answers: IntakeAnswers };
+
+/** The coach's record that a doctor cleared the client to train, with what the doctor said. */
+export type DoctorClearance = { date: string; note: string };
+
+export type IntakeRecord = {
+  clientId: string;
+  /** Oldest first. */
+  versions: IntakeVersion[];
+  clearance: DoctorClearance | null;
+  /** Set when the coach asked for updated answers and the client hasn't sent them yet. */
+  updateRequestedOn: string | null;
+};
+
+const NO_PARQ: Record<ParqKey, boolean> = { heart: false, chestActive: false, chestRest: false, dizzy: false, boneJoint: false, bpMedicine: false, doctorSaidNo: false };
+const joinedOn = (id: string) => CLIENTS.find((c) => c.id === id)?.joined ?? isoDaysAgo(30);
+/** A date some days after another, never later than today. */
+const daysAfter = (iso: string, n: number) => {
+  const [y, m, d] = iso.split("-").map(Number);
+  const t = new Date(y ?? 1970, (m ?? 1) - 1, (d ?? 1) + n);
+  return t > new Date() ? localIso(new Date()) : localIso(t);
+};
+
+export const INTAKES: IntakeRecord[] = [
+  {
+    clientId: "c02",
+    versions: [
+      {
+        submittedOn: joinedOn("c02"),
+        answers: {
+          basics: { dob: "1993-04-18", heightCm: 158, weightKg: 68, sex: "female", occupation: "Teacher", city: "Kochi" },
+          health: { conditions: ["thyroid"], medication: "Thyronorm 50 mcg every morning", pregnancy: "postpartum", postpartumMonths: 8, surgeries: "C-section, 8 months ago" },
+          readiness: NO_PARQ,
+          injuries: [{ area: "lower back", when: "Since the pregnancy", pain: 3, note: "Stiff after long days of standing" }],
+          diet: { type: "veg", allergies: [], dislikes: ["Mushroom"], mealsPerDay: 4, fastingDays: ["Monday"] },
+          lifestyle: { sleepHours: 5.5, steps: 5200, shift: "day", stress: 4, alcohol: "never", smoking: false },
+          training: { experience: "New to training", where: "home", homeKit: ["Dumbbells", "Mat"], daysPerWeek: 3, sessionMinutes: 30 },
+          goal: { goal: "Lose the pregnancy weight", target: "60 kg", deadline: "By her daughter's first birthday", whyNow: "I want my energy back" },
+        },
+      },
+    ],
+    clearance: { date: daysAfter(joinedOn("c02"), 6), note: "Dr. Lekha Menon (gynaecologist) cleared her for strength training. No heavy core work or jumping for 3 more months." },
+    updateRequestedOn: null,
+  },
+  {
+    clientId: "c03",
+    versions: [
+      {
+        submittedOn: joinedOn("c03"),
+        answers: {
+          basics: { dob: "1990-11-02", heightCm: 176, weightKg: 88, sex: "male", occupation: "Software engineer", city: "Bengaluru" },
+          health: { conditions: [], medication: "", pregnancy: "no", surgeries: "" },
+          readiness: { ...NO_PARQ, boneJoint: true },
+          injuries: [{ area: "knee", side: "left", when: "Last year, playing football", pain: 8, note: "Hurts going down stairs" }],
+          diet: { type: "non-veg", allergies: [], dislikes: ["Bitter gourd"], mealsPerDay: 3, fastingDays: [] },
+          lifestyle: { sleepHours: 6.5, steps: 4000, shift: "day", stress: 3, alcohol: "sometimes", smoking: false },
+          training: { experience: "1–3 years", where: "home", homeKit: ["Dumbbells", "Bench"], daysPerWeek: 4, sessionMinutes: 45 },
+          goal: { goal: "Build muscle", target: "Visible abs", deadline: "Six months", whyNow: "Turning 36 and want to feel strong" },
+        },
+      },
+      {
+        submittedOn: isoDaysAgo(3),
+        answers: {
+          basics: { dob: "1990-11-02", heightCm: 176, weightKg: 85, sex: "male", occupation: "Software engineer", city: "Bengaluru" },
+          health: { conditions: [], medication: "", pregnancy: "no", surgeries: "" },
+          readiness: { ...NO_PARQ, boneJoint: true },
+          injuries: [{ area: "knee", side: "left", when: "Last year, playing football", pain: 7, note: "Better on flat ground, still sore on stairs" }],
+          diet: { type: "non-veg", allergies: [], dislikes: ["Bitter gourd"], mealsPerDay: 4, fastingDays: [] },
+          lifestyle: { sleepHours: 7, steps: 6500, shift: "day", stress: 3, alcohol: "sometimes", smoking: false },
+          training: { experience: "1–3 years", where: "home", homeKit: ["Dumbbells", "Bench"], daysPerWeek: 4, sessionMinutes: 45 },
+          goal: { goal: "Build muscle", target: "Visible abs", deadline: "Six months", whyNow: "Turning 36 and want to feel strong" },
+        },
+      },
+    ],
+    clearance: null,
+    updateRequestedOn: null,
+  },
+  {
+    clientId: "c04",
+    versions: [
+      {
+        submittedOn: joinedOn("c04"),
+        answers: {
+          basics: { dob: "1996-07-21", heightCm: 162, weightKg: 61, sex: "female", occupation: "Chartered accountant", city: "Ahmedabad" },
+          health: { conditions: ["thyroid"], medication: "Eltroxin 75 mcg", pregnancy: "no", surgeries: "" },
+          readiness: NO_PARQ,
+          injuries: [],
+          diet: { type: "jain", allergies: ["Peanuts"], dislikes: ["Brinjal"], mealsPerDay: 3, fastingDays: ["Paryushan (8 days a year)", "Chaturdashi"] },
+          lifestyle: { sleepHours: 7, steps: 8000, shift: "day", stress: 3, alcohol: "never", smoking: false },
+          training: { experience: "Under 1 year", where: "gym", homeKit: [], daysPerWeek: 3, sessionMinutes: 60 },
+          goal: { goal: "Get stronger", target: "10 push-ups", deadline: "March", whyNow: "Desk job is making my back stiff" },
+        },
+      },
+    ],
+    clearance: null,
+    updateRequestedOn: null,
+  },
+  {
+    clientId: "c05",
+    versions: [
+      {
+        submittedOn: joinedOn("c05"),
+        answers: {
+          basics: { dob: "1981-02-09", heightCm: 171, weightKg: 94, sex: "male", occupation: "Bank manager", city: "Lucknow" },
+          health: { conditions: ["bp", "diabetes"], medication: "Amlodipine 5 mg, Metformin 500 mg", pregnancy: "no", surgeries: "" },
+          readiness: { ...NO_PARQ, dizzy: true, bpMedicine: true },
+          injuries: [],
+          diet: { type: "egg", allergies: [], dislikes: [], mealsPerDay: 3, fastingDays: ["Tuesday"] },
+          lifestyle: { sleepHours: 6, steps: 3500, shift: "day", stress: 4, alcohol: "weekly", smoking: false },
+          training: { experience: "New to training", where: "gym", homeKit: [], daysPerWeek: 3, sessionMinutes: 45 },
+          goal: { goal: "Lose 8 kg", target: "86 kg", deadline: "Before Diwali", whyNow: "My doctor asked me to" },
+        },
+      },
+    ],
+    clearance: null,
+    updateRequestedOn: null,
+  },
+  {
+    clientId: "c06",
+    versions: [
+      {
+        submittedOn: joinedOn("c06"),
+        answers: {
+          basics: { dob: "1988-09-30", heightCm: 160, weightKg: 72, sex: "female", occupation: "Homemaker", city: "Pune" },
+          health: { conditions: ["pcos"], medication: "", pregnancy: "no", surgeries: "" },
+          readiness: NO_PARQ,
+          injuries: [],
+          diet: { type: "veg", allergies: [], dislikes: [], mealsPerDay: 4, fastingDays: ["Ekadashi"] },
+          lifestyle: { sleepHours: 7, steps: 6000, shift: "day", stress: 2, alcohol: "never", smoking: false },
+          training: { experience: "New to training", where: "home", homeKit: ["Bands"], daysPerWeek: 3, sessionMinutes: 30 },
+          goal: { goal: "Fat loss + tone", target: "65 kg", deadline: "No rush", whyNow: "Kids are older, time for me" },
+        },
+      },
+      {
+        submittedOn: isoDaysAgo(9),
+        answers: {
+          basics: { dob: "1988-09-30", heightCm: 160, weightKg: 66, sex: "female", occupation: "Homemaker", city: "Pune" },
+          health: { conditions: ["pcos"], medication: "", pregnancy: "no", surgeries: "" },
+          readiness: NO_PARQ,
+          injuries: [],
+          diet: { type: "veg", allergies: [], dislikes: [], mealsPerDay: 4, fastingDays: ["Ekadashi"] },
+          lifestyle: { sleepHours: 7.5, steps: 9000, shift: "day", stress: 2, alcohol: "never", smoking: false },
+          training: { experience: "Under 1 year", where: "home", homeKit: ["Bands", "Dumbbells"], daysPerWeek: 4, sessionMinutes: 40 },
+          goal: { goal: "Fat loss + tone", target: "62 kg", deadline: "No rush", whyNow: "Seeing results, want to keep going" },
+        },
+      },
+    ],
+    clearance: null,
+    updateRequestedOn: null,
+  },
+  {
+    clientId: "c07",
+    versions: [
+      {
+        submittedOn: joinedOn("c07"),
+        answers: {
+          basics: { dob: "1975-12-14", heightCm: 174, weightKg: 82, sex: "male", occupation: "Business owner", city: "Surat" },
+          health: { conditions: ["bp"], medication: "Metoprolol 25 mg (beta blocker)", pregnancy: "no", surgeries: "" },
+          readiness: NO_PARQ,
+          injuries: [{ area: "shoulder", side: "right", when: "2022", pain: 2 }],
+          diet: { type: "non-veg", allergies: [], dislikes: [], mealsPerDay: 3, fastingDays: [] },
+          lifestyle: { sleepHours: 6, steps: 7000, shift: "day", stress: 4, alcohol: "weekly", smoking: true },
+          training: { experience: "3+ years", where: "gym", homeKit: [], daysPerWeek: 5, sessionMinutes: 60 },
+          goal: { goal: "Get stronger", target: "100 kg deadlift", deadline: "This year", whyNow: "" },
+        },
+      },
+    ],
+    clearance: null,
+    updateRequestedOn: isoDaysAgo(2),
+  },
+  {
+    clientId: "c09",
+    versions: [
+      {
+        submittedOn: joinedOn("c09"),
+        answers: {
+          basics: { dob: "1998-05-05", heightCm: 181, weightKg: 77, sex: "male", occupation: "Nurse", city: "Hyderabad" },
+          health: { conditions: [], medication: "", pregnancy: "no", surgeries: "" },
+          readiness: NO_PARQ,
+          injuries: [{ area: "lower back", when: "2021, lifting a patient", pain: 1 }],
+          diet: { type: "egg", allergies: [], dislikes: [], mealsPerDay: 5, fastingDays: [] },
+          lifestyle: { sleepHours: 6, steps: 11000, shift: "rotating", stress: 3, alcohol: "never", smoking: false },
+          training: { experience: "1–3 years", where: "gym", homeKit: [], daysPerWeek: 4, sessionMinutes: 60 },
+          goal: { goal: "Build muscle", target: "80 kg lean", deadline: "Six months", whyNow: "" },
+        },
+      },
+    ],
+    clearance: null,
+    updateRequestedOn: null,
+  },
+  {
+    clientId: "c10",
+    versions: [
+      {
+        submittedOn: joinedOn("c10"),
+        answers: {
+          basics: { dob: "1995-01-27", heightCm: 165, weightKg: 58, sex: "female", occupation: "Designer", city: "Mumbai" },
+          health: { conditions: [], medication: "", pregnancy: "no", surgeries: "" },
+          readiness: NO_PARQ,
+          injuries: [],
+          diet: { type: "vegan", allergies: ["Soy"], dislikes: [], mealsPerDay: 3, fastingDays: [] },
+          lifestyle: { sleepHours: 8, steps: 9500, shift: "day", stress: 2, alcohol: "sometimes", smoking: false },
+          training: { experience: "Under 1 year", where: "home", homeKit: ["Bands", "Kettlebell"], daysPerWeek: 3, sessionMinutes: 40 },
+          goal: { goal: "Run 10 km", target: "Under 60 min", deadline: "Mumbai marathon in January", whyNow: "Signed up with friends" },
+        },
+      },
+    ],
+    clearance: null,
+    updateRequestedOn: null,
+  },
+];
+
+/** A client's intake record, or undefined when they haven't filled it in the app yet. */
+export const findIntake = (clientId: string): IntakeRecord | undefined => INTAKES.find((r) => r.clientId === clientId.replace(COPY_ID, ""));
