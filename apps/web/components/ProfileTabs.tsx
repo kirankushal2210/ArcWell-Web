@@ -335,12 +335,12 @@ function RailButton({ icon, label, note, href }: { icon: IconName; label: string
   const inner = (
     <>
       <Icon name={icon} size={15} className="text-muted" />
-      <span className="flex-1 text-left">{label}</span>
-      {note ? <span className="tnum rounded-full bg-tintBrand px-2 text-xs font-medium text-brandInk">{note}</span> : null}
+      <span className="min-w-0 flex-1 text-left">{label}</span>
+      {note ? <span className="tnum shrink-0 rounded-full bg-tintBrand px-2 text-xs font-medium text-brandInk">{note}</span> : null}
     </>
   );
   return (
-    <Link href={href} className={`${buttonClass("secondary")} w-full justify-start`}>
+    <Link href={href} className={`${buttonClass("secondary")} w-full justify-start !whitespace-normal text-left`}>
       {inner}
     </Link>
   );

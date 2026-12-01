@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- The Arcwell mark (components/Sidebar.tsx BrandMark): an arc over a bar, in plate red (--brand). -->
+  <rect width="32" height="32" rx="8" fill="#b9342b"/>
+  <g fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" transform="translate(6.1 6.1) scale(0.825)">
+    <path d="M4 17a8 8 0 0 1 16 0"/>
+    <path d="M3 20h18"/>
+  </g>
+</svg>

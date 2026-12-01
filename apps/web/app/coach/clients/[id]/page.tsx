@@ -8,6 +8,16 @@ import { isoLocal } from "@/lib/domain";
 /** `?tab=intake` opens the Intake tab, e.g. from the AI draft page to record a clearance. */
 const TAB_PARAM: Record<string, ProfileTab> = { intake: "Intake" };
 
+/**
+ * The client's name as the tab title. An unknown id answers "not found" here, before the coach
+ * area's loading screen starts streaming, so the response is a real 404 and not a 200.
+ */
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
+  const client = findClient((await params).id);
+  if (!client) notFound();
+  return { title: `${client.name} — Arcwell` };
+}
+
 export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string }> }) {
   const { id } = await params;
   const { tab } = await searchParams;
