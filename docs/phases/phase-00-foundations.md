@@ -1,5 +1,7 @@
 # Phase 0 — Web build and hosting foundation
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** the Arcwell coach app opens in a browser at a real URL, signs in, and keeps the session across a refresh.
 **Size:** 3 days (build 2 · hosting 1) · **Depends on:** nothing
 

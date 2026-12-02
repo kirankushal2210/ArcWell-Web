@@ -1,5 +1,7 @@
 # Phase 12 — Hardening and launch
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** the web workspace is safe to charge for: access rules proven, secrets contained, rollback rehearsed, first coaches onboarded.
 **Size:** 5 days · **Depends on:** Phase 11
 

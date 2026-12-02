@@ -5,9 +5,10 @@ import Link from "next/link";
 import { SECTION_LABELS, inr, visibleSections } from "@/lib/domain";
 import { visibleCards, type StoryCard } from "@/lib/stories";
 import { ApplicationForm } from "./ApplicationForm";
+import type { Availability } from "@/lib/booking";
 import { Avatar, buttonClass } from "./ui";
 import { Icon } from "./icons";
-import { BrandMark } from "./Sidebar";
+import { BrandMark } from "./BrandMark";
 import { ResultCard } from "./StoryVisuals";
 import { useSavedStories } from "./StoryStore";
 
@@ -28,6 +29,8 @@ export function CoachPageView({
   source = "Coach page",
   preview = false,
   stories = [],
+  availability,
+  busy,
 }: {
   page: CoachPage;
   coachName: string;
@@ -35,6 +38,9 @@ export function CoachPageView({
   preview?: boolean;
   /** Agreed stories only, already privacy-applied; switched-off ones are hidden here. */
   stories?: StoryCard[];
+  /** The coach's call hours and booked calls, so applicants can pick a free call. */
+  availability?: Availability;
+  busy?: { at: string; minutes: number }[];
 }) {
   const first = coachName.split(" ")[0] ?? coachName;
   const sections = visibleSections(page);
@@ -171,7 +177,7 @@ export function CoachPageView({
             Apply
           </h2>
           <p className="mb-5 mt-1 text-base text-muted">A few questions so {first} can see how to help.</p>
-          <ApplicationForm page={page} coachName={coachName} source={source} preview={preview} />
+          <ApplicationForm page={page} coachName={coachName} source={source} preview={preview} availability={availability} busy={busy} />
         </section>
 
         <footer className="mt-10 flex items-center justify-center gap-2 text-sm text-faint">

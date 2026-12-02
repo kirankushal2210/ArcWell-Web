@@ -1,5 +1,7 @@
 # Phase 19 — Automated reminders
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** the coach sets reminders once (check-ins, renewals, payments, missed workouts, follow-ups) and Arcwell sends them on time.
 **Size:** 3 days (screens) + backend · **Depends on:** Phase 4, Phase 7, Phase 16
 
@@ -61,8 +63,8 @@ The coach turns on four rules in Settings and stops sending reminders by hand. T
 
 ## 5. WHAT TO BUILD
 
-- [ ] Six rules with on/off, timing, text and channel.
-- [ ] Quiet hours and per-client pause.
-- [ ] Message preview with placeholders.
-- [ ] Upcoming 7 days with skip.
+- [x] Six rules with on/off, timing, text and channel.
+- [x] Quiet hours and per-client pause.
+- [x] Message preview with placeholders.
+- [x] Upcoming 7 days with skip.
 - [ ] Backend phase: scheduled job sends push to the Arcwell app; delivery log feeds the Today activity feed; WhatsApp Business API and email as later channels.

@@ -3,8 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { Button, inputClass } from "./ui";
-import { BrandMark } from "./Sidebar";
+import { BrandMark } from "./BrandMark";
 import { Icon } from "./icons";
+import type { SignInReason } from "@/lib/session";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -12,7 +13,7 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
  * Sign-in by emailed code: enter an email, then the six-digit code. This is the interface only;
  * the backend sends and checks the code, so for now any six digits open the workspace.
  */
-export function SignIn() {
+export function SignIn({ reason = null, next = "/coach/today" }: { reason?: SignInReason; next?: string }) {
   const router = useRouter();
   const [step, setStep] = useState<"email" | "code">("email");
   const [email, setEmail] = useState("");
@@ -48,7 +49,7 @@ export function SignIn() {
       setError("Enter all six digits from the email.");
       return;
     }
-    router.push("/coach/today");
+    router.push(next);
   };
 
   return (
@@ -71,6 +72,16 @@ export function SignIn() {
             <BrandMark size={32} />
             <span className="text-lg font-semibold">Arcwell</span>
           </div>
+          {reason && step === "email" ? (
+            <p role="status" className={`mb-6 flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-base ${reason === "expired" ? "border-warning bg-tintWarning text-ink" : "border-line bg-surface text-ink"}`}>
+              <Icon name={reason === "expired" ? "clock" : "check"} size={16} className={`mt-0.5 shrink-0 ${reason === "expired" ? "text-warning" : "text-success"}`} />
+              <span>
+                {reason === "expired"
+                  ? "Your session ended, so you were signed out to keep your clients’ data safe. Sign in again and you’ll go straight back to where you were."
+                  : "You’ve signed out. Drafts were cleared from this computer."}
+              </span>
+            </p>
+          ) : null}
           {step === "email" ? (
             <form
               onSubmit={(e) => {
@@ -78,7 +89,7 @@ export function SignIn() {
                 sendCode();
               }}
             >
-              <h1 className="text-2xl font-semibold tracking-[-0.025em]">Sign in</h1>
+              <h1 className="text-2xl font-semibold tracking-[-0.025em]">{reason === "expired" ? "Sign in again" : "Sign in"}</h1>
               <p className="mt-1 text-base text-muted">We&apos;ll email you a six-digit code. No password to remember.</p>
               <label htmlFor="si-email" className="mb-1.5 mt-6 block text-sm font-medium">
                 Email

@@ -1,7 +1,8 @@
 // Pure helpers: sorting, filtering and the numbers the screens show. No React, no data fetching,
 // so these are the functions a unit test suite would cover first.
 
-import type { CheckIn, Client, ClientStatus, CoachPage, ExtraQuestionKey, Food, FormerClient, Journey, JourneyStage, Lead, LeadStage, Message, PageSectionKey, Plan, PlanDay, Tier } from "./data";
+import type { PlanExercise, PlanSet, SetType } from "./data";
+import type { CheckIn, Client, ClientStatus, CoachPage, ExtraQuestionKey, Food, FormerClient, Journey, JourneyStage, Lead, LeadStage, Message, PageSectionKey, Plan, PlanDay, SalesCall, Tier } from "./data";
 import type { IntakeAnswers } from "./data";
 import { DIET_LABEL, currentInjuries, foodConflict, injuryLabel, loadsInjury } from "./intake";
 
@@ -627,7 +628,87 @@ export function sortPlans(plans: Plan[], filter: PlanFilter): Plan[] {
 
 export type PlanChange = { day: string; kind: "added" | "removed" | "changed"; name: string; detail: string };
 
-const lineOf = (e: PlanDay["exercises"][number]) => `${e.sets} × ${e.reps}, ${e.restSec}s rest${e.load ? `, ${e.load}` : ""}`;
+/** RPE as a coach writes it: "RPE 8" or "RPE 7–8". Empty when unset. */
+export function rpeLabel(rpe: [number, number] | undefined): string {
+  if (!rpe) return "";
+  return rpe[0] === rpe[1] ? `RPE ${rpe[0]}` : `RPE ${rpe[0]}–${rpe[1]}`;
+}
+
+/**
+ * Reads "8", "7-8", "7.5–8.5" or "RPE 8" as a range on the 1–10 scale, in half steps.
+ * Empty text clears it (undefined); anything else unreadable is null.
+ */
+export function parseRpe(text: string): [number, number] | undefined | null {
+  const t = text.trim().replace(/^rpe\s*/i, "").replace(/^@\s*/, "");
+  if (!t) return undefined;
+  const m = /^(\d{1,2}(?:\.5)?)(?:\s*[-–]\s*(\d{1,2}(?:\.5)?))?$/.exec(t);
+  if (!m) return null;
+  const lo = Number(m[1]);
+  const hi = m[2] ? Number(m[2]) : lo;
+  if (lo < 1 || hi > 10 || lo > hi) return null;
+  return [lo, hi];
+}
+
+export const PHASE_LABEL: Record<"primer" | "main" | "finisher", string> = { primer: "Primer", main: "Main work", finisher: "Finisher" };
+
+export const isRestDay = (d: PlanDay) => d.kind === "rest";
+export const trainingDays = (days: PlanDay[]) => days.filter((d) => !isRestDay(d));
+
+/**
+ * The week as the Arcwell app stores it: training days in order, and rest days as weekday
+ * numbers (0 = Monday) when the coach laid out all seven days. With fewer than seven days the
+ * app cycles the training days and the client picks their rest days.
+ */
+export function mobileWeek(days: PlanDay[]): { training: PlanDay[]; restDays: number[] } {
+  const restDays = days.length === 7 ? days.flatMap((d, i) => (isRestDay(d) ? [i] : [])) : [];
+  return { training: trainingDays(days), restDays };
+}
+
+/** "4 training days · 1 rest day" for a header. */
+export function weekSummary(days: PlanDay[]): string {
+  const rest = days.filter(isRestDay).length;
+  const train = days.length - rest;
+  return [`${train} training ${train === 1 ? "day" : "days"}`, rest ? `${rest} rest ${rest === 1 ? "day" : "days"}` : ""].filter(Boolean).join(" · ");
+}
+
+/* Set by set (Phase 23). Here rather than in sets.ts so the plan diff can use it. */
+/** Short form for summaries; working sets say nothing. */
+const SHORT: Record<SetType, string> = { warmup: "warm-up", working: "", top: "top", backoff: "back-off", amrap: "", drop: "drop", myo: "myo-reps" };
+
+export const rowKey = (r: PlanSet) => JSON.stringify([r.reps, r.load ?? "", r.rpe ?? null, r.type ?? "working"]);
+
+const rowText = (r: PlanSet, n: number) => {
+  const type = r.type ?? "working";
+  const reps = type === "amrap" ? "AMRAP" : r.reps;
+  return [`${n} × ${reps}`, r.load ? `@ ${r.load}` : "", rpeLabel(r.rpe), SHORT[type]].filter(Boolean).join(" ");
+};
+
+/** "1 × 3 @ 100 kg RPE 8 top · 3 × 5 @ 90 kg back-off": runs of identical rows counted together. */
+export function setsSummary(rows: PlanSet[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < rows.length; ) {
+    let j = i;
+    while (j + 1 < rows.length && rowKey(rows[j + 1] as PlanSet) === rowKey(rows[i] as PlanSet)) j += 1;
+    out.push(rowText(rows[i] as PlanSet, j - i + 1));
+    i = j + 1;
+  }
+  return out.join(" · ");
+}
+
+/** What a coach reads for one exercise: the summary of its rows, or "4 × 6-8". */
+export const prescription = (e: PlanExercise) => (e.setRows?.length ? setsSummary(e.setRows) : `${e.sets} × ${e.reps}`);
+
+
+const lineOf = (e: PlanDay["exercises"][number]) =>
+  [
+    `${prescription(e)}, ${e.restSec}s rest`,
+    e.setRows?.length ? "" : e.load,
+    e.setRows?.length ? "" : rpeLabel(e.rpe),
+    e.phase ? PHASE_LABEL[e.phase].toLowerCase() : "",
+    e.group ? `group ${e.group}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
 
 /** What changed between two versions of a week, line by line, so a coach can explain it. */
 export function planDiff(before: PlanDay[], after: PlanDay[]): PlanChange[] {
@@ -638,14 +719,16 @@ export function planDiff(before: PlanDay[], after: PlanDay[]): PlanChange[] {
     const b = after[i];
     const dayName = b?.name ?? a?.name ?? `Day ${i + 1}`;
     if (!a && b) {
-      out.push({ day: dayName, kind: "added", name: "Whole day", detail: `${b.exercises.length} exercises` });
+      out.push({ day: dayName, kind: "added", name: "Whole day", detail: isRestDay(b) ? "Rest day" : `${b.exercises.length} exercises` });
       continue;
     }
     if (a && !b) {
-      out.push({ day: dayName, kind: "removed", name: "Whole day", detail: `${a.exercises.length} exercises` });
+      out.push({ day: dayName, kind: "removed", name: "Whole day", detail: isRestDay(a) ? "Rest day" : `${a.exercises.length} exercises` });
       continue;
     }
     if (!a || !b) continue;
+    if (isRestDay(a) !== isRestDay(b)) out.push({ day: dayName, kind: "changed", name: "Day type", detail: isRestDay(b) ? "Training day → rest day" : "Rest day → training day" });
+    if ((a.note ?? "") !== (b.note ?? "")) out.push({ day: dayName, kind: "changed", name: "Note", detail: b.note?.trim() ? `“${b.note.trim()}”` : "Note removed" });
     const prev = new Map(a.exercises.map((e) => [e.name, e]));
     const next = new Map(b.exercises.map((e) => [e.name, e]));
     for (const [name, e] of next) {
@@ -669,35 +752,11 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
   return copy;
 }
 
-/** A deep copy of a week, so edits never touch the source plan. */
-/** A saved plan as the last writer left it. `rev` goes up by one on every save. */
-export type SavedPlan = { rev: number; days: PlanDay[]; savedAt: string };
-
-/**
- * Whether saving now would overwrite someone else's save. The editor remembers the revision it
- * started from; if the latest saved revision is newer, another tab, device or assistant saved
- * in between, and the coach must see the difference first.
- */
-export function planConflict(baseRev: number, latest: SavedPlan | null, mine: PlanDay[]): { theirs: SavedPlan; changes: PlanChange[] } | null {
-  if (!latest || latest.rev <= baseRev) return null;
-  return { theirs: latest, changes: planDiff(latest.days, mine) };
-}
-
 /** Hours and minutes of a timestamp, as a coach in India reads them: "4:05 pm". */
 export const clockTime = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 
-/** Parses a stored saved plan, or null when it is missing or not the expected shape. */
-export function parseSavedPlan(raw: string | null): SavedPlan | null {
-  if (!raw) return null;
-  try {
-    const v = JSON.parse(raw) as Partial<SavedPlan>;
-    return typeof v.rev === "number" && Array.isArray(v.days) && typeof v.savedAt === "string" ? (v as SavedPlan) : null;
-  } catch {
-    return null;
-  }
-}
-
-export const cloneDays = (days: PlanDay[]): PlanDay[] => days.map((d) => ({ name: d.name, exercises: d.exercises.map((e) => ({ ...e })) }));
+/** A deep copy of a week, so edits never touch the source plan. */
+export const cloneDays = (days: PlanDay[]): PlanDay[] => structuredClone(days);
 
 /* ---------------------------------------------------------------- business */
 
@@ -707,8 +766,47 @@ export const LEAD_STAGES: LeadStage[] = ["New", "Contacted", "Call booked", "Tri
 export const leadDue = (l: Lead, today: Date = new Date()) =>
   l.stage !== "Converted" && l.stage !== "Lost" && (daysUntil(l.due, today) ?? 1) <= 0;
 
-/** Price for a tier and billing period; yearly is ten months. */
-export const tierPrice = (t: Tier, yearly: boolean) => (yearly ? t.monthlyInr * 10 : t.monthlyInr);
+/**
+ * How often a coach pays. Half-yearly is monthly × 5.5 and yearly is monthly × 10 (owner
+ * decision 2026-12-01). Refund windows: none on monthly, 7 days on half-yearly, 15 days on
+ * yearly, and GST is never refunded.
+ */
+export type BillingPeriod = "monthly" | "halfYearly" | "yearly";
+
+export const BILLING_PERIODS: { key: BillingPeriod; label: string; months: number; multiplier: number; refundDays: number; saving: string; per: string }[] = [
+  { key: "monthly", label: "Monthly", months: 1, multiplier: 1, refundDays: 0, saving: "", per: "month" },
+  { key: "halfYearly", label: "Half-yearly", months: 6, multiplier: 5.5, refundDays: 7, saving: "half a month free", per: "6 months" },
+  { key: "yearly", label: "Yearly", months: 12, multiplier: 10, refundDays: 15, saving: "2 months free", per: "year" },
+];
+
+export const billingPeriod = (key: BillingPeriod) => BILLING_PERIODS.find((p) => p.key === key) ?? BILLING_PERIODS[0]!;
+
+/** Price for a tier and billing period, before GST. */
+export const periodPrice = (t: Tier, period: BillingPeriod) => Math.round(t.monthlyInr * billingPeriod(period).multiplier);
+
+/** Price for a tier; yearly is ten months. Kept for older callers. */
+export const tierPrice = (t: Tier, yearly: boolean) => periodPrice(t, yearly ? "yearly" : "monthly");
+
+/** One line a coach can read: what the refund rule is for a billing period. */
+export function refundRule(period: BillingPeriod): string {
+  const p = billingPeriod(period);
+  return p.refundDays
+    ? `Full refund of the plan price within ${p.refundDays} days of paying. The GST is not refunded.`
+    : "Monthly plans are not refunded. You can cancel any time and keep the plan until the month ends.";
+}
+
+/**
+ * Whether a payment can still be refunded, and how much: the price before GST if asked within
+ * the window, nothing otherwise.
+ */
+export function refundQuote(amountInr: number, period: BillingPeriod, paidOn: string, today: Date = new Date()): { eligible: boolean; amount: number; daysLeft: number; reason: string } {
+  const p = billingPeriod(period);
+  const since = -(daysUntil(paidOn, today) ?? 0);
+  const daysLeft = p.refundDays - since;
+  if (!p.refundDays) return { eligible: false, amount: 0, daysLeft: 0, reason: "Monthly plans are not refunded." };
+  if (daysLeft < 0) return { eligible: false, amount: 0, daysLeft: 0, reason: `The ${p.refundDays}-day refund window has closed.` };
+  return { eligible: true, amount: amountInr, daysLeft, reason: `${daysLeft === 0 ? "Last day" : `${daysLeft} day${daysLeft === 1 ? "" : "s"} left`} to ask for a refund.` };
+}
 
 export const withGst = (amount: number, rate: number) => {
   const gst = Math.round(amount * rate);
@@ -719,10 +817,11 @@ export const withGst = (amount: number, rate: number) => {
  * Upgrading mid-cycle charges only the difference for the days left. Downgrades wait for
  * renewal, so they cost nothing now.
  */
-export function prorate(from: Tier, to: Tier, daysLeft: number, cycleDays = 30): { now: number; downgrade: boolean } {
+export function prorate(from: Tier, to: Tier, daysLeft: number, period: BillingPeriod = "monthly"): { now: number; downgrade: boolean } {
   if (to.monthlyInr <= from.monthlyInr) return { now: 0, downgrade: to.monthlyInr < from.monthlyInr };
+  const cycleDays = billingPeriod(period).months * 30;
   const share = Math.max(0, Math.min(1, daysLeft / cycleDays));
-  return { now: Math.round((to.monthlyInr - from.monthlyInr) * share), downgrade: false };
+  return { now: Math.round((periodPrice(to, period) - periodPrice(from, period)) * share), downgrade: false };
 }
 
 /** The tier that fits a number of active clients. */
@@ -855,7 +954,7 @@ export function draftNextBlock(days: PlanDay[], library: LibEntry[]): DraftLine[
     }
   });
   const hasCore = days.some((d) => d.exercises.some((e) => muscleOf(e.name) === "Abdominals"));
-  const firstDay = days[0];
+  const firstDay = trainingDays(days)[0];
   if (!hasCore && firstDay) {
     lines.push({ id: "core", day: firstDay.name, kind: "added", exercise: "Plank", after: "Plank 3 × 45s, 60s rest", reason: "No direct core work in the current week" });
   }
@@ -910,7 +1009,7 @@ export function validateDraft(lines: DraftLine[], days: PlanDay[], library: LibE
   return [
     { label: "Only exercises from your library", ok: outside.length === 0, detail: outside.length ? `${outside.map((o) => o.exercise).join(", ")} not in the library` : "Every exercise is one your clients have a demo for" },
     { label: "Volume inside the limits", ok: maxSets <= 24, detail: `Busiest day: ${maxSets} working sets (limit 24)` },
-    { label: "Training frequency", ok: days.length <= 6, detail: `${days.length} training days a week (limit 6)` },
+    { label: "Training frequency", ok: trainingDays(days).length <= 6, detail: `${trainingDays(days).length} training days a week (limit 6)` },
     { label: "No medical advice", ok: true, detail: "No diagnosis, supplements or injury treatment in the draft" },
     ...(intake ? [intakeDraftCheck(lines, library, intake.answers, intake.foods)] : []),
   ];
@@ -1000,8 +1099,18 @@ export function validateApplication(a: Answers, page: CoachPage): Partial<Record
   return e;
 }
 
-/** An application as it waits to be picked up by the leads board. */
-export type Application = { id: string; at: string; source: string; answers: Answers };
+/**
+ * An application as it waits to be picked up by the leads board. `call` is the free call the
+ * applicant picked on the coach page ("yyyy-mm-ddTHH:MM"), when the coach offers one.
+ */
+export type Application = { id: string; at: string; source: string; answers: Answers; call?: string };
+
+const CALL_STAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+
+/** Calls booked by applicants, taken by the coach (the first caller) until they reassign them. */
+export function applicationCalls(apps: Application[], owner: string): SalesCall[] {
+  return apps.filter((a) => a.call && CALL_STAMP.test(a.call)).map((a) => ({ id: `k-app-${a.id}`, leadId: `app-${a.id}`, at: a.call as string, owner }));
+}
 
 /**
  * A new lead from an application: stage New, follow-up tomorrow, every answer kept in its
@@ -1017,16 +1126,18 @@ export function applicationToLead(app: Application, page: CoachPage): Lead {
     .filter((q) => q.on && a[q.key])
     .map((q) => `${EXTRA_QUESTIONS[q.key].label}: ${a[q.key]}`);
   const contact = [a.phone, a.email].filter(Boolean).join(" · ");
+  const call = app.call && CALL_STAMP.test(app.call) ? app.call : null;
   return {
     id: `app-${app.id}`,
     name: (a.name ?? "").trim(),
     source: app.source,
-    stage: "New",
-    due: dueIso,
+    stage: call ? "Call booked" : "New",
+    due: call ? call.slice(0, 10) : dueIso,
     goal: (a.goal ?? "").trim(),
     history: [
       { date, text: `Applied through your coach page (${app.source}). ${contact}. Age ${a.age}, ${a.city}.` },
       ...(extras.length ? [{ date, text: extras.join(" · ") }] : []),
+      ...(call ? [{ date, text: `Booked a free call for ${longDate(call.slice(0, 10))} at ${call.slice(11, 16)} from your coach page` }] : []),
     ],
   };
 }
@@ -1077,7 +1188,7 @@ export function searchClients<T extends { name: string; goal: string; email: str
 
 /* ----------------------------------------------------------------- today */
 
-export type TaskKind = "checkin" | "slipping" | "message" | "renewal" | "plan" | "lead";
+export type TaskKind = "checkin" | "video" | "slipping" | "message" | "renewal" | "plan" | "lead";
 
 /** One thing to do today, with the one button that does it. */
 export type TodayTask = {
@@ -1088,16 +1199,21 @@ export type TodayTask = {
   title: string;
   detail?: string;
   action: { label: string; href: string };
+  /** For the lift-video task: the clips it counts, so the page can take off ones just reviewed. */
+  videoIds?: string[];
 };
 
-const TASK_ORDER: Record<TaskKind, number> = { checkin: 0, slipping: 1, message: 2, renewal: 3, plan: 4, lead: 5 };
+const TASK_ORDER: Record<TaskKind, number> = { checkin: 0, video: 1, slipping: 2, message: 3, renewal: 4, plan: 5, lead: 6 };
 
 /**
  * Everything that needs the coach today, as one list in the order to do it: check-ins waiting
  * (oldest first), clients slipping, unread messages, renewals this week, clients with no plan,
  * then lead follow-ups. Each client appears once, under their most pressing task.
  */
-export function todayTasks(input: { clients: Client[]; checkIns: CheckIn[]; plans: Plan[]; leads: Lead[] }, today: Date = new Date()): TodayTask[] {
+export function todayTasks(
+  input: { clients: Client[]; checkIns: CheckIn[]; plans: Plan[]; leads: Lead[]; videos?: { id: string; clientName: string; reviewed: boolean }[] },
+  today: Date = new Date(),
+): TodayTask[] {
   const tasks: TodayTask[] = [];
   const seen = new Set<string>();
   const add = (t: TodayTask) => {
@@ -1121,6 +1237,21 @@ export function todayTasks(input: { clients: Client[]; checkIns: CheckIn[]; plan
         action: { label: "Review", href: "/coach/check-ins" },
       }),
     );
+
+  // Lift videos are one task, not one per clip, so a busy day doesn't bury everything else.
+  const clips = (input.videos ?? []).filter((v) => !v.reviewed);
+  if (clips.length) {
+    const names = [...new Set(clips.map((v) => v.clientName.split(" ")[0]))];
+    tasks.push({
+      id: "lift-videos",
+      kind: "video",
+      name: "Lift videos",
+      title: `${clips.length} lift ${clips.length === 1 ? "video" : "videos"} to review`,
+      detail: `From ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}`,
+      action: { label: "Watch", href: "/coach/check-ins?tab=videos" },
+      videoIds: clips.map((v) => v.id),
+    });
+  }
 
   for (const c of input.clients) {
     if (c.attention && !/check-in/i.test(c.attention)) {
@@ -1147,7 +1278,12 @@ export function todayTasks(input: { clients: Client[]; checkIns: CheckIn[]; plan
       add({ id: `ld-${l.id}`, kind: "lead", name: l.name, title: d < 0 ? "Follow-up overdue" : "Follow up today", detail: `${l.stage} · from ${l.source}`, action: { label: "Follow up", href: "/coach/business?tab=leads" } });
     }
   }
-  return tasks.sort((a, b) => TASK_ORDER[a.kind] - TASK_ORDER[b.kind]);
+  const sorted = tasks.sort((a, b) => TASK_ORDER[a.kind] - TASK_ORDER[b.kind]);
+  // Lift videos go second: a client wants form feedback before their next session, and a long
+  // run of check-ins would otherwise push them below the fold.
+  const v = sorted.findIndex((t) => t.kind === "video");
+  if (v > 1) sorted.splice(1, 0, ...sorted.splice(v, 1));
+  return sorted;
 }
 
 /* ----------------------------------------------------------- setup checklist */

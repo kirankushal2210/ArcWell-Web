@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { CoachPageClosed, CoachPageView } from "@/components/CoachPage";
-import { CLIENTS, COACH, COACH_PAGE, MEASUREMENTS, STORIES } from "@/lib/data";
+import { CLIENTS, COACH, COACH_AVAILABILITY, COACH_PAGE, MEASUREMENTS, SALES_CALLS, STORIES } from "@/lib/data";
+import { busyFor } from "@/lib/booking";
 import { sourceFromQuery } from "@/lib/domain";
 import { publicStoryCards } from "@/lib/stories";
 
@@ -24,7 +25,10 @@ export default async function PublicCoachPage({ params, searchParams }: Props) {
   if (!page) notFound();
   return (
     <main className="min-h-screen bg-bg">
-      {page.published ? <CoachPageView page={page} coachName={COACH.name} source={sourceFromQuery(src)} stories={publicStoryCards(STORIES, CLIENTS, MEASUREMENTS)} /> : <CoachPageClosed coachName={COACH.name} />}
+      {page.published ? <CoachPageView page={page} coachName={COACH.name} source={sourceFromQuery(src)} stories={publicStoryCards(STORIES, CLIENTS, MEASUREMENTS)}
+          availability={COACH_AVAILABILITY}
+          busy={busyFor(SALES_CALLS, COACH.name, COACH_AVAILABILITY)}
+        /> : <CoachPageClosed coachName={COACH.name} />}
     </main>
   );
 }

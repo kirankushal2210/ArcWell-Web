@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { Avatar, Card, Empty, PageTitle, SectionTitle, Stat, buttonClass } from "@/components/ui";
+import { VideoTaskTitle } from "@/components/VideoTaskTitle";
 import { Icon, type IconName } from "@/components/icons";
 import { GettingStarted } from "@/components/GettingStarted";
 import { NewApplications } from "@/components/NewApplications";
-import { CHECK_INS, CLIENTS, COACH, LEADS, MESSAGES, PLANS, SALES_CALLS } from "@/lib/data";
+import { CHECK_INS, CLIENTS, COACH, LEADS, LIFT_VIDEOS, MESSAGES, PLANS, SALES_CALLS } from "@/lib/data";
 import { SETUP_COOKIE, daysUntil, inr, isoLocal, parseSetupState, recentActivity, relativeDay, todayTasks, type TaskKind } from "@/lib/domain";
 import { callTasks, withSalesTasks, type SalesTask } from "@/lib/pipeline";
 
@@ -13,6 +14,7 @@ const FIRST = 8;
 
 const KIND: Record<TaskKind, { icon: IconName; edge: string; chip: string }> = {
   checkin: { icon: "check", edge: "before:bg-brand", chip: "bg-tintBrand text-brandInk" },
+  video: { icon: "play", edge: "before:bg-brand", chip: "bg-tintBrand text-brandInk" },
   slipping: { icon: "arrowDown", edge: "before:bg-brand", chip: "bg-tintBrand text-brandInk" },
   message: { icon: "message", edge: "before:bg-recovery", chip: "bg-tintInfo text-recovery" },
   renewal: { icon: "rupee", edge: "before:bg-warning", chip: "bg-tintWarning text-warning" },
@@ -29,7 +31,7 @@ const CALL: { icon: IconName; edge: string; chip: string } = { icon: "clock", ed
 export default async function TodayPage() {
   const setup = parseSetupState((await cookies()).get(SETUP_COOKIE)?.value);
   // Sales calls today sit just before lead follow-ups (Phase 16).
-  const tasks = withSalesTasks(todayTasks({ clients: CLIENTS, checkIns: CHECK_INS, plans: PLANS, leads: LEADS }), callTasks(SALES_CALLS, LEADS, isoLocal(new Date())));
+  const tasks = withSalesTasks(todayTasks({ clients: CLIENTS, checkIns: CHECK_INS, plans: PLANS, leads: LEADS, videos: LIFT_VIDEOS }), callTasks(SALES_CALLS, LEADS, isoLocal(new Date())));
   const waiting = CHECK_INS.filter((k) => !k.reviewed).length;
   const renewing = CLIENTS.filter((c) => {
     const d = daysUntil(c.nextRenewal);
@@ -140,7 +142,7 @@ function TaskList({ tasks, firstIsPrimary = false }: { tasks: SalesTask[]; first
               <p className="flex items-center gap-2 text-base">
                 <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold ${k.chip}`}>
                   <Icon name={k.icon} size={12} />
-                  {t.title}
+                  {t.videoIds ? <VideoTaskTitle ids={t.videoIds} /> : t.title}
                 </span>
                 {t.detail ? <span className="truncate text-sm text-muted">{t.detail}</span> : null}
               </p>

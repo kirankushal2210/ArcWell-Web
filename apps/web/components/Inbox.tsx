@@ -21,6 +21,7 @@ import {
 } from "@/lib/domain";
 import { AdherenceMeter, Avatar, Button, Empty, Kbd, StatusBadge, buttonClass, inputClass } from "./ui";
 import { Icon } from "./icons";
+import { useModal } from "./controls";
 import { useOnline } from "./hooks";
 
 const todayIso = () => isoLocal(new Date());
@@ -498,17 +499,12 @@ function BroadcastDialog({ clients, onClose, onSend }: { clients: Client[]; onCl
   const [audience, setAudience] = useState<Audience>("active");
   const [text, setText] = useState("");
   const recipients = useMemo(() => broadcastAudience(clients, audience), [clients, audience]);
-  const ref = useRef<HTMLSelectElement>(null);
-  useEffect(() => {
-    ref.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  const box = useRef<HTMLDivElement>(null);
+  useModal(box, onClose, "select");
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-[color-mix(in_srgb,var(--text)_50%,transparent)] p-6" role="dialog" aria-modal="true" aria-labelledby="bc-title" onClick={onClose}>
-      <div className="w-full max-w-lg rounded-xl border border-line bg-card p-6 shadow-md" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="w-full max-w-lg rounded-xl border border-line bg-card p-6 shadow-md" onClick={(e) => e.stopPropagation()}>
         <h2 id="bc-title" className="text-lg font-semibold">
           Broadcast a message
         </h2>
@@ -517,7 +513,7 @@ function BroadcastDialog({ clients, onClose, onSend }: { clients: Client[]; onCl
         <label htmlFor="bc-group" className="mb-1.5 mt-5 block text-sm font-medium">
           Send to
         </label>
-        <select id="bc-group" ref={ref} value={audience} onChange={(e) => setAudience(e.target.value as Audience)} className={`${inputClass} h-10`}>
+        <select id="bc-group" value={audience} onChange={(e) => setAudience(e.target.value as Audience)} className={`${inputClass} h-10`}>
           {(Object.keys(AUDIENCE_LABELS) as Audience[]).map((a) => (
             <option key={a} value={a}>
               {AUDIENCE_LABELS[a]}

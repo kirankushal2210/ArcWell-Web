@@ -1,5 +1,7 @@
 # Phase 15 — Transformation stories
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** one click turns a client's logged progress into a shareable story card for Instagram and the coach page, with the client's consent.
 **Size:** 4 days · **Depends on:** Phase 3 (progress), Phase 10 (branding), Phase 14 (coach page)
 
@@ -72,10 +74,10 @@ The coach opens a client who finished a transformation, picks two photos, and ha
 
 ## 5. WHAT TO BUILD
 
-- [ ] Four templates with live preview.
-- [ ] Figures computed from logs only; missing data left out with a reason.
-- [ ] Photo picker from dated photo sets; face blur; name privacy levels.
-- [ ] Feed and story export to PNG in the coach's brand.
-- [ ] Consent states shown; export gated on consent.
-- [ ] Stories tab with "Show on coach page".
+- [x] Four templates with live preview.
+- [x] Figures computed from logs only; missing data left out with a reason.
+- [x] Photo picker from dated photo sets; face blur; name privacy levels.
+- [x] Feed and story export to PNG in the coach's brand.
+- [x] Consent states shown; export gated on consent.
+- [x] Stories tab with "Show on coach page".
 - [ ] Backend phase: consent request and answer through the client app; revocation removes it everywhere.

@@ -1,10 +1,10 @@
 import { SettingsWorkspace, type SettingsTab } from "@/components/SettingsWorkspace";
-import { CLIENTS, COACH, COACH_PAGE, LEADS, TEAM, TEAM_ACTIVITY } from "@/lib/data";
+import { CLIENTS, COACH, COACH_AVAILABILITY, COACH_PAGE, LEADS, TEAM, TEAM_ACTIVITY } from "@/lib/data";
 import { planUsage } from "@/lib/domain";
 
 export const metadata = { title: "Settings — Arcwell" };
 
-const TABS: SettingsTab[] = ["profile", "reminders", "page", "team", "branding"];
+const TABS: SettingsTab[] = ["profile", "reminders", "calendar", "page", "team", "branding"];
 
 /** `?tab=page` or `?tab=reminders` opens a section directly, e.g. from "Edit your coach page" on Today. */
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
@@ -19,6 +19,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       clients={CLIENTS}
       leads={LEADS}
       coachPage={COACH_PAGE}
+      availability={COACH_AVAILABILITY}
       initialTab={initialTab}
     />
   );

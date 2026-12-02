@@ -1,5 +1,7 @@
 # Phase 7 — Business, leads and payments
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** the money screen: leads, renewals, income and churn, plus the coach's own subscription billing.
 **Size:** 6 days · **Depends on:** Phase 6
 

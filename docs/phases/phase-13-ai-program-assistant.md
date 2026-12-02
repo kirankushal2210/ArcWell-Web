@@ -1,5 +1,7 @@
 # Phase 13 — AI program assistant
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** a strong model that drafts a client's next training block for the coach, filled with real training and nutrition expertise, with the coach approving every line.
 **Size:** 6 days · **Depends on:** Phase 8 (library) and Phase 12
 
@@ -96,19 +98,19 @@ The coach asks for next week's block, reads a draft that respects progressive ov
 
 ### 5.2 Validation
 
-- [ ] Closed vocabulary: only library exercises.
-- [ ] Volume, frequency and safety limits enforced.
-- [ ] Medical red flags refused with an explanation.
+- [x] Closed vocabulary: only library exercises.
+- [x] Volume, frequency and safety limits enforced.
+- [x] Medical red flags refused with an explanation.
 
 ### 5.3 Approval
 
-- [ ] Draft is shown as a diff against the current plan.
-- [ ] Per-line accept, edit and reject.
+- [x] Draft is shown as a diff against the current plan.
+- [x] Per-line accept, edit and reject.
 - [ ] Nothing reaches the client without approval.
 
 ### 5.4 Operations
 
-- [ ] Per-coach monthly cap enforced and visible.
-- [ ] Every draft stores model and prompt version.
+- [x] Per-coach monthly cap enforced and visible.
+- [x] Every draft stores model and prompt version.
 - [ ] Cost per draft measured.
 

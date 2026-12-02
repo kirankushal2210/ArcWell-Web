@@ -1,5 +1,7 @@
 # Phase 20 — Backend-phase additions
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** three additions found while studying competitors (IOC System, Prim) that need the backend: Indian food data at scale, a booking calendar, and half-yearly billing with a refund policy. (Regional languages were dropped by the owner on 2026-12-01: the client app stays English only.)
 **Size:** about 9 days in total · **Depends on:** the backend phase (Phases 0 and 12 backend parts)
 
@@ -27,10 +29,10 @@ The owner decided on 2026-12-01 that there will be no regional languages. The cl
 
 **Why:** coaches book consult and sales calls (Phase 16) over WhatsApp; Prim offers "Sync & Schedule".
 
-- [ ] Coach sets weekly availability and call types (sales call 20 min, check-in call 30 min).
+- [x] Coach sets weekly availability and call types (sales call 20 min, check-in call 30 min).
 - [ ] Booking link on the coach page (Phase 14) and in the app.
 - [ ] Google Calendar sync; reminders before the call; reschedule and cancel.
-- [ ] Booked sales calls appear on the lead.
+- [x] Booked sales calls appear on the lead.
 
 **Proof:** a prospect books from the coach page; the call shows in the coach's Google Calendar and on the lead.
 
@@ -38,8 +40,8 @@ The owner decided on 2026-12-01 that there will be no regional languages. The cl
 
 **Why:** Indian coaching and SaaS buyers expect half-yearly plans; Prim sells half-yearly and yearly with a clear refund window.
 
-- [ ] Half-yearly price = monthly × 5.5 (owner confirmed 2026-12-01), alongside monthly and yearly (× 10). Coach plan: ₹5,495 per six months.
+- [x] Half-yearly price = monthly × 5.5 (owner confirmed 2026-12-01), alongside monthly and yearly (× 10). Coach plan: ₹5,495 per six months.
 - [ ] Public refund policy page: monthly non-refundable, half-yearly within 7 days, yearly within 15 days, 18% GST deducted from refunds, processing time stated; the owner reviews the final wording before publishing.
-- [ ] Billing screen shows the refund window for the coach's current plan.
+- [x] Billing screen shows the refund window for the coach's current plan.
 
 **Proof:** prorated upgrade from half-yearly works; the refund page is linked from billing and invoices.

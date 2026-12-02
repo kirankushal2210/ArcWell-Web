@@ -3,21 +3,33 @@
 import Link from "next/link";
 import { useState } from "react";
 import type { Invoice, Tier } from "@/lib/data";
-import { daysUntil, inr, longDate, prorate, tierPrice, withGst, type PlanUsage } from "@/lib/domain";
+import {
+  BILLING_PERIODS,
+  billingPeriod,
+  daysUntil,
+  inr,
+  longDate,
+  periodPrice,
+  prorate,
+  refundRule,
+  withGst,
+  type BillingPeriod,
+  type PlanUsage,
+} from "@/lib/domain";
 import { Button, Card, Pills, SectionTitle, buttonClass } from "./ui";
+import { Dialog } from "./controls";
 import { Icon } from "./icons";
 
-type Period = "monthly" | "yearly";
-
 /**
- * The coach's own subscription: current plan and client band, every tier side by side, a
- * prorated preview before any upgrade, and GST invoices.
+ * The coach's own subscription: current plan and client band, every tier side by side for each
+ * billing period, a prorated preview before any upgrade, the refund rules, and GST invoices.
  */
 export function Billing({
   tiers,
   currentId,
   usage,
   nextCharge,
+  billing,
   invoices,
   gstRate,
 }: {
@@ -25,17 +37,23 @@ export function Billing({
   currentId: Tier["id"];
   usage: PlanUsage;
   nextCharge: string;
+  billing: BillingPeriod;
   invoices: Invoice[];
   gstRate: number;
 }) {
-  const [period, setPeriod] = useState<Period>("monthly");
+  const [period, setPeriod] = useState<BillingPeriod>(billing);
   const [current, setCurrent] = useState(currentId);
   const [preview, setPreview] = useState<Tier | null>(null);
   const [notice, setNotice] = useState("");
   const [pendingDowngrade, setPendingDowngrade] = useState<Tier | null>(null);
+  const [pendingPeriod, setPendingPeriod] = useState<BillingPeriod | null>(null);
   const cur = tiers.find((t) => t.id === current) as Tier;
+  const paying = billingPeriod(billing);
   const daysLeft = Math.max(0, daysUntil(nextCharge) ?? 0);
   const fits = (t: Tier) => t.maxClients === null || usage.active <= t.maxClients;
+  const shown = billingPeriod(period);
+  // One red action per screen: only the next tier up is primary.
+  const nextUp = tiers.find((t) => t.monthlyInr > cur.monthlyInr && fits(t));
 
   return (
     <div>
@@ -43,12 +61,14 @@ export function Billing({
         <div className="rounded-xl border border-brand bg-brand p-5 text-onBrand shadow-md lg:col-span-1">
           <p className="text-sm opacity-80">Current plan</p>
           <p className="mt-1 text-3xl font-semibold tracking-[-0.03em]">{cur.name}</p>
-          <p className="tnum mt-1 font-mono text-md">{inr(cur.monthlyInr)} / month + GST</p>
+          <p className="tnum mt-1 font-mono text-md">
+            {inr(periodPrice(cur, billing))} / {paying.per} + GST
+          </p>
           <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-brandPress" aria-hidden>
             <div className="h-full rounded-full bg-card" style={{ width: `${usage.pct}%` }} />
           </div>
           <p className="tnum mt-2 text-sm">
-            {usage.active} of {cur.maxClients ?? "unlimited"} active clients
+            {usage.active} of {cur.maxClients ?? "unlimited"} active clients · paid {paying.label.toLowerCase()}
           </p>
         </div>
         <Card className="lg:col-span-2">
@@ -60,7 +80,7 @@ export function Billing({
             </div>
             <div>
               <p className="text-sm text-muted">Amount</p>
-              <p className="tnum mt-1 font-mono text-xl font-medium">{inr(withGst(cur.monthlyInr, gstRate).total)}</p>
+              <p className="tnum mt-1 font-mono text-xl font-medium">{inr(withGst(periodPrice(cur, billing), gstRate).total)}</p>
               <p className="text-sm text-muted">incl. {Math.round(gstRate * 100)}% GST</p>
             </div>
             <div>
@@ -79,6 +99,14 @@ export function Billing({
               </button>
             </p>
           ) : null}
+          {pendingPeriod ? (
+            <p className="mt-4 rounded-lg bg-surface px-3 py-2.5 text-base">
+              Paying {billingPeriod(pendingPeriod).label.toLowerCase()} from {longDate(nextCharge)}.{" "}
+              <button type="button" className="font-medium text-brandInk underline" onClick={() => setPendingPeriod(null)}>
+                Cancel
+              </button>
+            </p>
+          ) : null}
         </Card>
       </div>
 
@@ -93,12 +121,24 @@ export function Billing({
         </p>
       ) : null}
 
-      <SectionTitle right={<Pills<Period> value={period} onChange={setPeriod} label="Billing period" options={[{ key: "monthly", label: "Monthly" }, { key: "yearly", label: "Yearly · 2 months free" }]} />}>Plans</SectionTitle>
+      <SectionTitle
+        right={
+          <Pills<BillingPeriod>
+            value={period}
+            onChange={setPeriod}
+            label="Billing period"
+            options={BILLING_PERIODS.map((p) => ({ key: p.key, label: p.saving ? `${p.label} · ${p.saving}` : p.label }))}
+          />
+        }
+      >
+        Plans
+      </SectionTitle>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {tiers.map((t) => {
           const isCurrent = t.id === current;
-          const price = tierPrice(t, period === "yearly");
+          const price = periodPrice(t, period);
           const up = t.monthlyInr > cur.monthlyInr;
+          const otherPeriod = isCurrent && period !== billing && price > 0;
           return (
             <div key={t.id} className={`flex flex-col rounded-xl border bg-card p-4 shadow-sm ${isCurrent ? "border-brand ring-1 ring-[var(--brand)]" : "border-line"}`}>
               <div className="flex items-center justify-between">
@@ -108,9 +148,11 @@ export function Billing({
               <p className="text-sm text-muted">{t.clients}</p>
               <p className="tnum mt-3 font-mono text-2xl font-medium">
                 {price === 0 ? "₹0" : inr(price)}
-                <span className="font-sans text-sm font-normal text-muted"> / {period === "yearly" ? "year" : "month"}</span>
+                <span className="font-sans text-sm font-normal text-muted"> / {shown.per}</span>
               </p>
-              <p className="text-xs text-muted">{price ? `+ ${Math.round(gstRate * 100)}% GST` : "Free forever"}</p>
+              <p className="text-xs text-muted">
+                {price ? `+ ${Math.round(gstRate * 100)}% GST${shown.months > 1 ? ` · ${inr(Math.round(price / shown.months))} a month` : ""}` : "Free forever"}
+              </p>
               <ul className="mt-3 flex-1 space-y-1.5 text-sm">
                 {t.includes.map((f) => (
                   <li key={f} className="flex gap-2">
@@ -119,12 +161,27 @@ export function Billing({
                   </li>
                 ))}
               </ul>
-              {isCurrent ? (
+              {otherPeriod ? (
+                pendingPeriod === period ? (
+                  <p className="mt-4 text-center text-sm text-muted">Starts {longDate(nextCharge)}</p>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    className="mt-4 w-full"
+                    onClick={() => {
+                      setPendingPeriod(period);
+                      setNotice(`You'll pay ${shown.label.toLowerCase()} from your renewal on ${longDate(nextCharge)}: ${inr(withGst(price, gstRate).total)} including GST.`);
+                    }}
+                  >
+                    Pay {shown.label.toLowerCase()} from renewal
+                  </Button>
+                )
+              ) : isCurrent ? (
                 <p className="mt-4 text-center text-sm text-muted">Your plan</p>
               ) : !fits(t) ? (
                 <p className="mt-4 text-center text-sm text-muted">Too small for {usage.active} clients</p>
               ) : (
-                <Button variant={up ? "primary" : "secondary"} className="mt-4 w-full" onClick={() => setPreview(t)}>
+                <Button variant={t === nextUp ? "primary" : "secondary"} className="mt-4 w-full" onClick={() => setPreview(t)}>
                   {up ? `Upgrade to ${t.name}` : `Move to ${t.name}`}
                 </Button>
               )}
@@ -133,16 +190,32 @@ export function Billing({
         })}
       </div>
 
+      <SectionTitle right={<Link href="/refunds" className="text-sm font-medium text-muted hover:text-brandInk">Full refund policy</Link>}>Refunds</SectionTitle>
+      <Card className="p-0">
+        <ul className="divide-y divide-line">
+          {BILLING_PERIODS.map((p) => (
+            <li key={p.key} className={`flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-baseline sm:gap-4 ${p.key === period ? "bg-surface" : ""}`}>
+              <span className="w-36 shrink-0 font-medium">
+                {p.label}
+                {p.key === billing ? <span className="ml-2 text-xs font-normal text-muted">your plan</span> : null}
+              </span>
+              <span className="text-base text-muted">{refundRule(p.key)}</span>
+            </li>
+          ))}
+        </ul>
+      </Card>
+
       {preview ? (
         <ChangeDialog
           from={cur}
           to={preview}
           daysLeft={daysLeft}
           nextCharge={nextCharge}
+          billing={billing}
           gstRate={gstRate}
           onClose={() => setPreview(null)}
           onConfirm={() => {
-            const p = prorate(cur, preview, daysLeft);
+            const p = prorate(cur, preview, daysLeft, billing);
             if (p.downgrade) {
               setPendingDowngrade(preview);
               setNotice(`${preview.name} starts at your renewal on ${longDate(nextCharge)}.`);
@@ -166,7 +239,9 @@ export function Billing({
               <th className="px-4 py-2.5 font-medium">Plan</th>
               <th className="px-4 py-2.5 text-right font-medium">Total incl. GST</th>
               <th className="px-4 py-2.5 font-medium">Status</th>
-              <th className="px-4 py-2.5" />
+              <th className="px-4 py-2.5">
+                <span className="sr-only">Open</span>
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
@@ -182,7 +257,7 @@ export function Billing({
                   </span>
                 </td>
                 <td className="px-4 py-2.5 text-right">
-                  <Link href={`/coach/billing/${inv.id}`} className={buttonClass("quiet")}>
+                  <Link href={`/coach/billing/${inv.id}`} className={buttonClass("quiet")} aria-label={`GST invoice ${inv.id}`}>
                     GST invoice
                   </Link>
                 </td>
@@ -200,6 +275,7 @@ function ChangeDialog({
   to,
   daysLeft,
   nextCharge,
+  billing,
   gstRate,
   onClose,
   onConfirm,
@@ -208,52 +284,84 @@ function ChangeDialog({
   to: Tier;
   daysLeft: number;
   nextCharge: string;
+  billing: BillingPeriod;
   gstRate: number;
   onClose: () => void;
   onConfirm: () => void;
 }) {
-  const p = prorate(from, to, daysLeft);
+  const p = prorate(from, to, daysLeft, billing);
   const now = withGst(p.now, gstRate);
-  const monthly = withGst(to.monthlyInr, gstRate);
+  const per = billingPeriod(billing).per;
+  const renewal = withGst(periodPrice(to, billing), gstRate);
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-[color-mix(in_srgb,var(--text)_50%,transparent)] p-6" role="dialog" aria-modal="true" aria-labelledby="change-title" onClick={onClose}>
-      <div className="w-full max-w-md rounded-xl border border-line bg-card p-6 shadow-md" onClick={(e) => e.stopPropagation()}>
-        <h2 id="change-title" className="text-lg font-semibold">
-          {p.downgrade ? `Move to ${to.name}` : `Upgrade to ${to.name}`}
-        </h2>
-        {p.downgrade ? (
-          <p className="mt-2 text-base text-muted">
-            Downgrades take effect at renewal, so nothing changes until {longDate(nextCharge)}. From then you pay {inr(monthly.total)} a month including GST.
-          </p>
-        ) : (
-          <dl className="mt-4 space-y-2 text-base">
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted">
-                Difference for the {daysLeft} days left
-              </dt>
-              <dd className="tnum font-mono">{inr(now.amount)}</dd>
-            </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-muted">GST {Math.round(gstRate * 100)}%</dt>
-              <dd className="tnum font-mono">{inr(now.gst)}</dd>
-            </div>
-            <div className="flex justify-between gap-3 border-t border-line pt-2 font-medium">
-              <dt>Due now</dt>
-              <dd className="tnum font-mono">{inr(now.total)}</dd>
-            </div>
-            <div className="flex justify-between gap-3 text-sm text-muted">
-              <dt>From {longDate(nextCharge)}</dt>
-              <dd className="tnum font-mono">{inr(monthly.total)} / month</dd>
-            </div>
-          </dl>
-        )}
-        <div className="mt-6 flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button onClick={onConfirm}>{p.downgrade ? "Schedule the change" : "Confirm upgrade"}</Button>
-        </div>
+    <Dialog title={p.downgrade ? `Move to ${to.name}` : `Upgrade to ${to.name}`} onClose={onClose}>
+      {p.downgrade ? (
+        <p className="text-base text-muted">
+          Downgrades take effect at renewal, so nothing changes until {longDate(nextCharge)}. From then you pay {inr(renewal.total)} a {per} including GST.
+        </p>
+      ) : (
+        <dl className="space-y-2 text-base">
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted">Difference for the {daysLeft} days left</dt>
+            <dd className="tnum font-mono">{inr(now.amount)}</dd>
+          </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted">GST {Math.round(gstRate * 100)}%</dt>
+            <dd className="tnum font-mono">{inr(now.gst)}</dd>
+          </div>
+          <div className="flex justify-between gap-3 border-t border-line pt-2 font-medium">
+            <dt>Due now</dt>
+            <dd className="tnum font-mono">{inr(now.total)}</dd>
+          </div>
+          <div className="flex justify-between gap-3 text-sm text-muted">
+            <dt>From {longDate(nextCharge)}</dt>
+            <dd className="tnum font-mono">
+              {inr(renewal.total)} / {per}
+            </dd>
+          </div>
+        </dl>
+      )}
+      <div className="mt-6 flex justify-end gap-2">
+        <Button variant="secondary" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button onClick={onConfirm}>{p.downgrade ? "Schedule the change" : "Confirm upgrade"}</Button>
       </div>
+    </Dialog>
+  );
+}
+
+/**
+ * On an invoice inside its refund window: ask for the plan price back. Until the backend
+ * handles refunds the request is recorded on this page only, and the copy says so.
+ */
+export function RefundRequest({ amount, daysLeft }: { amount: number; daysLeft: number }) {
+  const [state, setState] = useState<"idle" | "confirm" | "sent">("idle");
+  if (state === "sent")
+    return (
+      <p role="status" className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-success print:hidden">
+        <Icon name="check" size={14} /> Refund asked for. Once payments are connected, {inr(amount)} goes back the way you paid.
+      </p>
+    );
+  return (
+    <div className="mt-3 print:hidden">
+      {state === "confirm" ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-ink">
+            Get {inr(amount)} back and end this plan? {daysLeft === 0 ? "Today is the last day." : `${daysLeft} ${daysLeft === 1 ? "day" : "days"} left to ask.`}
+          </span>
+          <Button variant="secondary" onClick={() => setState("sent")}>
+            Yes, ask for the refund
+          </Button>
+          <Button variant="quiet" onClick={() => setState("idle")}>
+            Keep my plan
+          </Button>
+        </div>
+      ) : (
+        <Button variant="secondary" onClick={() => setState("confirm")}>
+          Ask for a refund
+        </Button>
+      )}
     </div>
   );
 }

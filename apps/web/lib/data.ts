@@ -62,9 +62,44 @@ export type Message = {
   unread: boolean;
 };
 
+/**
+ * One exercise in a plan. RPE is the target effort as a range, low to high, the same as the
+ * mobile app's RpeRange ([8, 8] for "RPE 8"). Phase marks a primer before the main work or a
+ * finisher after it; unset is the main work.
+ */
+/** What a set is for. Unset or "working" is a normal working set. AMRAP: as many reps as possible. */
+export type SetType = "warmup" | "working" | "top" | "backoff" | "amrap" | "drop" | "myo";
+
+/** One set of an exercise written set by set (Phase 23), e.g. a top set before back-off sets. */
+export type PlanSet = { reps: string; load?: string; rpe?: [number, number]; type?: SetType };
+
+export type PlanExercise = {
+  name: string;
+  sets: number;
+  reps: string;
+  restSec: number;
+  /** e.g. "60 kg", "bodyweight" */
+  load?: string;
+  rpe?: [number, number];
+  phase?: "primer" | "finisher";
+  /**
+   * Set by set, when the sets differ. Then `sets` is the number of rows and `reps`, `load`, `rpe`
+   * follow the first working row, so older screens still read something true.
+   */
+  setRows?: PlanSet[];
+  /** Superset or giant set letter: exercises next to each other with the same letter are done back to back. */
+  group?: string;
+};
+
+/**
+ * A day in the week, in order. A rest day has no exercises and may carry what to do instead
+ * (a walk, mobility). The note shows above the session in the client's app.
+ */
 export type PlanDay = {
   name: string;
-  exercises: { name: string; sets: number; reps: string; restSec: number; /** e.g. "60 kg", "RPE 8", "bodyweight" */ load?: string }[];
+  kind?: "rest";
+  note?: string;
+  exercises: PlanExercise[];
 };
 
 export type Plan = {
@@ -73,7 +108,13 @@ export type Plan = {
   status: "none" | "draft" | "active" | "ending";
   week: number;
   weeks: number;
+  /** Week 1 of the phase; every week when the plan has no `block`. */
   days: PlanDay[];
+  /**
+   * Every week of the phase when the weeks differ (Phase 21), e.g. load going up and a lighter
+   * week. Read it with blockOf() and currentWeek() in lib/blocks.ts.
+   */
+  block?: PlanDay[][];
 };
 
 /* ------------------------------------------------------------------ */
@@ -285,9 +326,9 @@ export const MESSAGES: Message[] = CLIENTS.slice(0, 14).flatMap((c, i) => [
 ]);
 
 const POOL = [
-  { name: "Back squat", sets: 4, reps: "6-8", restSec: 150 },
-  { name: "Romanian deadlift", sets: 3, reps: "8-10", restSec: 120 },
-  { name: "Bench press", sets: 4, reps: "6-8", restSec: 150 },
+  { name: "Back squat", sets: 4, reps: "6-8", restSec: 150, load: "60 kg" },
+  { name: "Romanian deadlift", sets: 3, reps: "8-10", restSec: 120, load: "50 kg" },
+  { name: "Bench press", sets: 4, reps: "6-8", restSec: 150, load: "40 kg" },
   { name: "Weighted pull-up", sets: 3, reps: "5-6", restSec: 120 },
   { name: "Walking lunge", sets: 3, reps: "10/leg", restSec: 90 },
   { name: "Overhead press", sets: 3, reps: "8-10", restSec: 120 },
@@ -298,15 +339,54 @@ const POOL = [
 export const PLANS: Plan[] = CLIENTS.map((c, i) => {
   const status = i % 11 === 0 ? "none" : i % 9 === 0 ? "ending" : "active";
   const days: PlanDay[] = ["Day 1 — Lower", "Day 2 — Upper", "Day 3 — Lower", "Day 4 — Upper"].map(
-    (name, d) => ({ name, exercises: POOL.slice(d, d + 4) }),
+    (name, d) => ({ name, exercises: POOL.slice(d, d + 4).map((e, k) => (k === 0 ? { ...e, rpe: [7, 8] as [number, number] } : { ...e })) }),
   );
+  // Every fifth client from the fourth has a top set with back-off sets, and a superset.
+  if (i % 5 === 3) {
+    const d0 = days[0] as PlanDay;
+    const first = d0.exercises[0] as PlanExercise;
+    d0.exercises[0] = {
+      ...first,
+      sets: 4,
+      reps: "3",
+      load: "70 kg",
+      rpe: [8, 8],
+      setRows: [
+        { reps: "3", load: "70 kg", rpe: [8, 8], type: "top" },
+        { reps: "6", load: "60 kg", rpe: [7, 7], type: "backoff" },
+        { reps: "6", load: "60 kg", rpe: [7, 7], type: "backoff" },
+        { reps: "6", load: "60 kg", rpe: [7, 7], type: "backoff" },
+      ],
+    };
+    const d1 = days[1] as PlanDay;
+    d1.exercises = d1.exercises.map((e, k) => (k === 2 || k === 3 ? { ...e, group: "A" } : e));
+  }
+  // Some coaches lay out the whole week, rest days included.
+  if (i % 3 === 0) days.splice(2, 0, { name: "Rest", kind: "rest", note: "30-minute walk and 10 minutes of mobility", exercises: [] });
+  // Every fourth client has a block that builds: the first lift of each day goes up 2.5 kg a
+  // week, and week 4 is lighter (one set fewer, RPE 6–7).
+  const block =
+    i % 4 === 1
+      ? Array.from({ length: 8 }, (_, w) =>
+          days.map((d) => ({
+            ...d,
+            exercises: d.exercises.map((e, k) => {
+              const kg = Number.parseFloat(e.load ?? "");
+              if (k !== 0 || !Number.isFinite(kg)) return { ...e };
+              if (w === 3) return { ...e, sets: e.sets - 1, load: `${kg + 2.5 * 2} kg`, rpe: [6, 7] as [number, number] };
+              return { ...e, load: `${kg + 2.5 * (w > 3 ? w - 1 : w)} kg` };
+            }),
+          })),
+        )
+      : undefined;
   return {
     clientId: c.id,
     clientName: c.name,
     status: status as Plan["status"],
     week: between(1, 8),
     weeks: 8,
-    days,
+    days: block?.[0] ?? days,
+    block,
   };
 });
 
@@ -422,6 +502,7 @@ export const COACH = {
   clientLimit: 25,
   nextCharge: isoDaysAhead(12),
   feeInr: 999,
+  billing: "monthly" as "monthly" | "halfYearly" | "yearly",
 };
 
 /** Sample week for the nutrition and recovery tabs until food and sleep logs are wired. */
@@ -502,7 +583,7 @@ export const PHOTO_SETS: Record<string, PhotoSet[]> = Object.fromEntries(
 
 /* ---------------------------------------------------------------- pricing */
 
-/** Arcwell's plans for coaches. Yearly is monthly × 10. No per-client fees. */
+/** Arcwell's plans for coaches. Half-yearly is monthly × 5.5, yearly is monthly × 10. No per-client fees. */
 export type Tier = {
   id: "free" | "solo" | "coach" | "business" | "elite";
   name: string;
@@ -522,13 +603,14 @@ export const TIERS: Tier[] = [
 
 export const GST_RATE = 0.18;
 
-export type Invoice = { id: string; date: string; plan: string; period: string; amountInr: number; status: "Paid" | "Due" };
+export type Invoice = { id: string; date: string; plan: string; period: string; cycle: "monthly" | "halfYearly" | "yearly"; amountInr: number; status: "Paid" | "Due" };
 
 export const INVOICES: Invoice[] = [0, 1, 2, 3, 4, 5].map((k) => ({
   id: `AW-2026-${String(118 - k).padStart(4, "0")}`,
   date: isoDaysAgo(18 + k * 30),
   plan: "Coach, monthly",
   period: `${isoDaysAgo(18 + k * 30)} to ${isoDaysAgo(18 + (k - 1) * 30)}`,
+  cycle: "monthly",
   amountInr: 999,
   status: "Paid",
 }));
@@ -1095,3 +1177,111 @@ export const INTAKES: IntakeRecord[] = [
 
 /** A client's intake record, or undefined when they haven't filled it in the app yet. */
 export const findIntake = (clientId: string): IntakeRecord | undefined => INTAKES.find((r) => r.clientId === clientId.replace(COPY_ID, ""));
+
+/* -------------------------------------------------------- booking calendar */
+
+/**
+ * The coach's weekly hours for calls (Phase 20C). Sample values: the coach changes them in
+ * Settings › Calendar. Call lengths follow the phase spec: sales 20 minutes, check-in 30.
+ */
+export const COACH_AVAILABILITY: import("./booking").Availability = {
+  days: [
+    ...Array.from({ length: 5 }, () => ({ on: true, from: "17:00", to: "21:00" })),
+    { on: true, from: "09:00", to: "12:00" },
+    { on: false, from: "09:00", to: "12:00" },
+  ],
+  types: [
+    { key: "sales", name: "Free consult call", minutes: 20 },
+    { key: "checkin", name: "Check-in call", minutes: 30 },
+  ],
+  bufferMin: 10,
+  noticeHours: 12,
+  onCoachPage: true,
+};
+
+/* ------------------------------------------------------------ lift videos (Phase 25) */
+
+/** A shape drawn on a paused frame, in 0–1 coordinates of the video, so it fits any size. */
+export type DrawShape = { tool: "pen" | "line" | "circle"; points: [number, number][] };
+
+/** A coach's note pinned to a moment of a clip, with an optional drawing on that frame. */
+export type VideoComment = { id: string; at: number; text: string; drawing?: DrawShape[] };
+
+/**
+ * A set the client filmed in the Arcwell app, with what was planned for it and what they logged.
+ * Sample clips are abstract shapes made for this demo; real clips come from the app.
+ */
+export type LiftVideo = {
+  id: string;
+  clientId: string;
+  clientName: string;
+  exercise: string;
+  day: string;
+  setNo: number;
+  planned: { reps: string; load?: string; rpe?: [number, number] };
+  logged: { reps: string; load?: string; rpe?: number };
+  sentAt: string;
+  seconds: number;
+  src: string;
+  /** What the phone sent. iPhones can send HEVC .mov, which most browsers can't play. */
+  mime: string;
+  clientNote?: string;
+  reviewed: boolean;
+  comments: VideoComment[];
+};
+
+function isoHoursAgo(hours: number): string {
+  return new Date(Date.now() - hours * 3600_000).toISOString();
+}
+
+const who = (i: number) => ({ clientId: (CLIENTS[i] as Client).id, clientName: (CLIENTS[i] as Client).name });
+
+export const LIFT_VIDEOS: LiftVideo[] = [
+  {
+    id: "v1", ...who(1), exercise: "Back squat", day: "Day 1 — Lower", setNo: 3,
+    planned: { reps: "5", load: "62.5 kg", rpe: [8, 8] }, logged: { reps: "5", load: "62.5 kg", rpe: 9 },
+    sentAt: isoHoursAgo(3), seconds: 8, src: "/samples/lifts/squat-priya-1.mp4", mime: "video/mp4",
+    clientNote: "Rep 4 felt like my knees caved in. Is that okay?", reviewed: false, comments: [],
+  },
+  {
+    id: "v6", ...who(6), exercise: "Front squat", day: "Day 3 — Lower", setNo: 2,
+    planned: { reps: "6", load: "50 kg", rpe: [7, 8] }, logged: { reps: "6", load: "50 kg", rpe: 8 },
+    sentAt: isoHoursAgo(5), seconds: 9, src: "/samples/lifts/front-squat-vikram.mov", mime: "video/quicktime",
+    reviewed: false, comments: [],
+  },
+  {
+    id: "v2", ...who(2), exercise: "Bench press", day: "Day 2 — Upper", setNo: 2,
+    planned: { reps: "6-8", load: "40 kg", rpe: [7, 8] }, logged: { reps: "8", load: "40 kg", rpe: 8 },
+    sentAt: isoHoursAgo(26), seconds: 6, src: "/samples/lifts/bench-arjun.mp4", mime: "video/mp4",
+    reviewed: false, comments: [],
+  },
+  {
+    id: "v3", ...who(3), exercise: "Back squat", day: "Day 1 — Lower", setNo: 1,
+    planned: { reps: "3", load: "70 kg", rpe: [8, 8] }, logged: { reps: "3", load: "72.5 kg", rpe: 8.5 },
+    sentAt: isoHoursAgo(30), seconds: 7, src: "/samples/lifts/deadlift-kavya.mp4", mime: "video/mp4",
+    clientNote: "Top set. Went a bit heavier, felt good.", reviewed: false, comments: [],
+  },
+  {
+    id: "v4", ...who(4), exercise: "Overhead press", day: "Day 4 — Upper", setNo: 1,
+    planned: { reps: "8-10", rpe: [7, 8] }, logged: { reps: "9", load: "25 kg", rpe: 8 },
+    sentAt: isoHoursAgo(50), seconds: 6, src: "/samples/lifts/press-rahul.mp4", mime: "video/mp4",
+    reviewed: false, comments: [],
+  },
+  {
+    id: "v0", ...who(1), exercise: "Back squat", day: "Day 1 — Lower", setNo: 3,
+    planned: { reps: "5", load: "57.5 kg", rpe: [8, 8] }, logged: { reps: "5", load: "57.5 kg", rpe: 8 },
+    sentAt: isoHoursAgo(9 * 24), seconds: 8, src: "/samples/lifts/squat-priya-0.mp4", mime: "video/mp4",
+    reviewed: true,
+    comments: [
+      { id: "c0a", at: 1.6, text: "Good depth here, hips just below the knees.", drawing: [{ tool: "line", points: [[0.2, 0.74], [0.8, 0.74]] }] },
+      { id: "c0b", at: 4.8, text: "Brace before you start down: big breath, then go." },
+    ],
+  },
+  {
+    id: "v5", ...who(5), exercise: "Romanian deadlift", day: "Day 2 — Upper", setNo: 2,
+    planned: { reps: "8-10", load: "50 kg", rpe: [7, 8] }, logged: { reps: "10", load: "50 kg", rpe: 7 },
+    sentAt: isoHoursAgo(4 * 24), seconds: 7, src: "/samples/lifts/rdl-meera.mp4", mime: "video/mp4",
+    reviewed: true,
+    comments: [{ id: "c5a", at: 2.2, text: "Bar stays close to the legs. Keep it there.", drawing: [{ tool: "circle", points: [[0.5, 0.55], [0.62, 0.55]] }] }],
+  },
+];

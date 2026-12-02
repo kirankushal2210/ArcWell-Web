@@ -5,6 +5,7 @@ import type { CheckIn, Client } from "@/lib/data";
 import { QUICK_REPLIES, longDate, nextDueDate, queueOrder, relativeDay, reviewOverdue } from "@/lib/domain";
 import { AdherenceMeter, Avatar, Button, Card, Empty, Kbd, inputClass } from "./ui";
 import { Icon } from "./icons";
+import { useModal } from "./controls";
 import { Lightbox, PhotoFrame } from "./Lightbox";
 import { LineChart } from "./charts";
 
@@ -424,16 +425,16 @@ const SHORTCUTS: [string[], string][] = [
 ];
 
 function ShortcutHelp({ onClose }: { onClose: () => void }) {
-  const ref = useRef<HTMLButtonElement>(null);
-  useEffect(() => ref.current?.focus(), []);
+  const ref = useRef<HTMLDivElement>(null);
+  useModal(ref, onClose, "button");
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-[color-mix(in_srgb,var(--text)_50%,transparent)] p-6" role="dialog" aria-modal="true" aria-labelledby="kb-title" onClick={onClose}>
-      <div className="w-full max-w-sm rounded-xl border border-line bg-card p-5 shadow-md" onClick={(e) => e.stopPropagation()}>
+      <div ref={ref} className="w-full max-w-sm rounded-xl border border-line bg-card p-5 shadow-md" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between">
           <h2 id="kb-title" className="text-lg font-semibold">
             Keyboard shortcuts
           </h2>
-          <button ref={ref} type="button" onClick={onClose} aria-label="Close" className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
+          <button type="button" onClick={onClose} aria-label="Close" className="grid h-10 w-10 place-items-center rounded-lg text-muted hover:bg-surface hover:text-ink">
             <Icon name="close" size={16} />
           </button>
         </div>

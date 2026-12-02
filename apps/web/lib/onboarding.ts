@@ -2,6 +2,8 @@
 // the invite text. No React and no storage, so every rule here can be unit tested on its own.
 
 import type { PlanDay } from "./data";
+import { parseRpe } from "./domain";
+import { parseSetLine } from "./sets";
 
 export type Exercise = PlanDay["exercises"][number];
 
@@ -123,7 +125,7 @@ export type ParseResult = { ok: true; exercise: Exercise } | { ok: false; error:
 const DEFAULT_REST = 90;
 
 /** Rest written as "90s", "90", "2m", "1.5 min" or "2:00", in seconds. */
-function parseRest(raw: string | undefined): number | null {
+export function parseRest(raw: string | undefined): number | null {
   if (!raw) return DEFAULT_REST;
   const t = raw.trim().toLowerCase();
   const clock = /^(\d{1,2}):(\d{2})$/.exec(t);
@@ -138,9 +140,23 @@ function parseRest(raw: string | undefined): number | null {
 
 /**
  * One exercise from a typed line, e.g. "Bench press 3x8-10 90s", "Plank 3 x 45s", or a
- * spreadsheet row "Bench press<TAB>3<TAB>8-10<TAB>90".
+ * spreadsheet row "Bench press<TAB>3<TAB>8-10<TAB>90". A target effort can end the line:
+ * "Back squat 4x5 3m RPE 8" or "@7-8". Different sets are separated by commas:
+ * "Squat 1x3 100kg @8 top, 3x5 90kg @7 backoff 3m".
  */
 export function parseExerciseLine(line: string): ParseResult {
+  const full = line.trim();
+  // "Squat 1x3 @8 top, 3x5 @7 backoff": set by set.
+  const bySet = full.includes("	") ? null : parseSetLine(full, parseRest);
+  if (bySet) return bySet;
+  const rpeMatch = /\s+(?:rpe\s*|@\s*)(\d{1,2}(?:\.5)?(?:\s*[-–]\s*\d{1,2}(?:\.5)?)?)\s*$/i.exec(full);
+  const rpe = rpeMatch ? parseRpe(rpeMatch[1] ?? "") : undefined;
+  if (rpe === null) return { ok: false, error: `Couldn't read the RPE in “${full}”. Use a number from 1 to 10, like RPE 8 or RPE 7-8.` };
+  const r = parseLine(rpeMatch ? full.slice(0, rpeMatch.index) : full);
+  return r.ok && rpe ? { ok: true, exercise: { ...r.exercise, rpe } } : r;
+}
+
+function parseLine(line: string): ParseResult {
   const raw = line.trim();
   if (!raw) return { ok: false, error: "Type an exercise, for example “Bench press 3x8-10 90s”." };
 

@@ -1,5 +1,7 @@
 # Phase 6 — Plans and the plan builder
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** the core job of the product: build and edit a client's training week on a laptop in minutes.
 **Size:** 8 days · **Depends on:** Phase 4
 

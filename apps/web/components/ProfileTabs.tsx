@@ -2,14 +2,17 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { ClientVideos } from "./ClientVideos";
+import type { LiftVideo } from "@/lib/data";
 import type { Client, CheckIn, Measurement, Message, PhotoSet, Plan, SAMPLE_WEEK, Story } from "@/lib/data";
-import { goalProgress, inr, journeyView, relativeDay, signed, towardGoal, weightChange, isoLocal } from "@/lib/domain";
+import { goalProgress, inr, isRestDay, prescription, journeyView, relativeDay, rpeLabel, signed, towardGoal, weightChange, isoLocal } from "@/lib/domain";
 import { JourneyDetail, JourneyTrack } from "./Journey";
 import { AdherenceMeter, Avatar, Card, SectionTitle, StatusBadge, buttonClass } from "./ui";
 import { Bars, ProgressRing } from "./charts";
 import { Measurements, PhotoStrip, ReportLink, WeightCard } from "./Progress";
 import { Icon, type IconName } from "./icons";
 import { formatRest } from "@/lib/onboarding";
+import { currentWeek } from "@/lib/blocks";
 import { CONSENT_LABEL, newStory } from "@/lib/stories";
 import { StoryBuilder } from "./StoryBuilder";
 import { useStories } from "./StoryStore";
@@ -44,7 +47,10 @@ export function ProfileTabs({
   intake,
   initialTab = "Overview",
   today,
+  videos = [],
 }: {
+  /** This client's lift videos (Phase 25). */
+  videos?: LiftVideo[];
   intake: IntakeRecord | null;
   initialTab?: ProfileTab;
   today: string;
@@ -214,15 +220,21 @@ export function ProfileTabs({
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                {plan.days.map((d) => (
-                  <Card key={d.name} className="p-0">
-                    <p className="border-b border-line px-5 py-3 text-md font-semibold">{d.name}</p>
+                {currentWeek(plan).map((d, di) => (
+                  <Card key={`${d.name}-${di}`} className={isRestDay(d) ? "border-dashed bg-surface p-0" : "p-0"}>
+                    <p className="flex items-center justify-between gap-3 border-b border-line px-5 py-3 text-md font-semibold">
+                      {d.name}
+                      {isRestDay(d) ? <span className="rounded-full bg-tintInfo px-2 py-0.5 text-xs font-medium text-recovery">Rest day</span> : null}
+                    </p>
+                    {d.note ? <p className="px-5 pt-2.5 text-sm text-muted">{d.note}</p> : null}
+                    {isRestDay(d) ? <div className="pb-2.5" /> : null}
                     <ul className="divide-y divide-line">
                       {d.exercises.map((e) => (
                         <li key={e.name} className="flex items-center justify-between gap-3 px-5 py-2.5 text-base">
-                          <span>{e.name}</span>
+                          <span>{e.name}{e.load ? <span className="text-muted"> · {e.load}</span> : null}</span>
                           <span className="tnum font-mono text-sm text-muted">
-                            {e.sets} × {e.reps} · {formatRest(e.restSec)}
+                            {prescription(e)} · {formatRest(e.restSec)}
+                            {e.rpe && !e.setRows?.length ? ` · ${rpeLabel(e.rpe)}` : ""}
                           </span>
                         </li>
                       ))}
@@ -237,6 +249,11 @@ export function ProfileTabs({
               <p className="mt-1 text-base text-muted">Build the first phase from Plans. Followed-plan tracking starts from their first workout.</p>
             </Card>
           )
+        ) : null}
+        {tab === "Workouts" ? (
+          <div className="mt-4">
+            <ClientVideos videos={videos} first={first ?? client.name} />
+          </div>
         ) : null}
 
         {tab === "Diet" ? (

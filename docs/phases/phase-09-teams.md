@@ -1,5 +1,7 @@
 # Phase 9 — Teams and assistant coaches
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** a coach with staff can invite assistants who see only the clients assigned to them.
 **Size:** 5 days · **Depends on:** Phase 7
 

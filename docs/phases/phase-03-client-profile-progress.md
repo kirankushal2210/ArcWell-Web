@@ -1,5 +1,7 @@
 # Phase 3 — Client profile and progress
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** the full client record on one wide screen: plans, check-ins, measurements, photos and charts, with actions always one click away.
 **Size:** 6 days · **Depends on:** Phase 2
 
