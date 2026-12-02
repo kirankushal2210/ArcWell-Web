@@ -1,5 +1,7 @@
 # Phase 17 — Intake and health form
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** every new client fills a structured intake (health, injuries, diet, lifestyle) and the coach sees it on the profile, in the plan builder and in AI drafting.
 **Size:** 4 days · **Depends on:** Phase 3 (profile), Phase 13 (AI draft)
 
@@ -71,9 +73,9 @@ A client joins through the invite link, fills the intake in the app in five minu
 
 ## 5. WHAT TO BUILD
 
-- [ ] Eight sections, optional ones switchable, five custom questions.
-- [ ] Red-flag rules with tests-ready pure functions.
-- [ ] "Cleared by doctor" record; AI draft gated on it.
-- [ ] Profile summary card, Intake tab, builder headers.
-- [ ] Versioned answers and update requests.
+- [x] Eight sections, optional ones switchable, five custom questions.
+- [x] Red-flag rules with tests-ready pure functions.
+- [x] "Cleared by doctor" record; AI draft gated on it.
+- [x] Profile summary card, Intake tab, builder headers.
+- [x] Versioned answers and update requests.
 - [ ] Backend phase: the client fills it in the Arcwell app; answers stored with RLS; sensitive health data encrypted.

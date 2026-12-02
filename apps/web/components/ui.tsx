@@ -9,7 +9,9 @@ import { BAND_LABEL, adherenceBand, initials, platesFor, toneFor, type Band, typ
    ------------------------------------------------------------------ */
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`rounded-xl border border-line bg-card p-5 shadow-sm ${className}`}>{children}</div>;
+  // A padding class passed in replaces the default, since p-0 and p-5 together are decided by CSS order.
+  const pad = /(^|\s)p-\d/.test(className) ? "" : "p-5";
+  return <div className={`rounded-xl border border-line bg-card ${pad} shadow-sm ${className}`}>{children}</div>;
 }
 
 /** Group label above a block. Sentence case, never tracked capitals. */

@@ -1,5 +1,7 @@
 # Phase 11 — Performance, accessibility and polish
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** the product meets its speed targets, works with a keyboard and a screen reader, and never shows a blank or broken screen.
 **Size:** 6 days · **Depends on:** Phase 10
 
@@ -75,15 +77,15 @@ The promises in the product's performance budget are measured and met, and every
 ### 5.1 Speed
 
 - [ ] All five budgets measured and met.
-- [ ] Numbers recorded in the product documentation.
+- [x] Numbers recorded in the product documentation.
 
 ### 5.2 Accessibility
 
-- [ ] Names, focus order, visible focus, contrast and non-colour signals verified.
+- [x] Names, focus order, visible focus, contrast and non-colour signals verified.
 - [ ] Screen reader pass on the five core flows.
 
 ### 5.3 States
 
-- [ ] Loading, empty, error and offline implemented on every screen.
-- [ ] No blank screens anywhere.
+- [x] Loading, empty, error and offline implemented on every screen.
+- [x] No blank screens anywhere.
 

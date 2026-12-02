@@ -1,5 +1,7 @@
 # Phase 14 — Coach page and applications
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** every coach gets a public page (their invite link) that sells their coaching and collects applications straight into Business → Leads.
 **Size:** 4 days · **Depends on:** Phase 7 (leads), Phase 10 (branding)
 
@@ -83,22 +85,22 @@ A prospect taps the link in the coach's Instagram bio, reads the page, applies i
 ## 5. WHAT TO BUILD
 
 ### 5.1 Public page
-- [ ] Seven sections render from coach content, in the coach's order.
+- [x] Seven sections render from coach content, in the coach's order.
 - [ ] Brand colours and logo applied; platform brand when unset.
-- [ ] Phone-first layout; no horizontal scroll at 360 px.
-- [ ] Source read from the link and kept with the application.
+- [x] Phone-first layout; no horizontal scroll at 360 px.
+- [x] Source read from the link and kept with the application.
 
 ### 5.2 Form
-- [ ] Fixed and coach-chosen questions, required flags honoured.
-- [ ] Field-level validation in `lib/domain.ts`.
-- [ ] Thank-you screen with the next step.
-- [ ] Offline keeps answers.
+- [x] Fixed and coach-chosen questions, required flags honoured.
+- [x] Field-level validation in `lib/domain.ts`.
+- [x] Thank-you screen with the next step.
+- [x] Offline keeps answers.
 
 ### 5.3 Workspace
-- [ ] "Coach page" settings tab with editor and live preview at two widths.
-- [ ] Copy link per source.
-- [ ] Submissions land in Leads as "New" (in the page only until the backend phase).
-- [ ] Today shows new applications.
+- [x] "Coach page" settings tab with editor and live preview at two widths.
+- [x] Copy link per source.
+- [x] Submissions land in Leads as "New" (in the page only until the backend phase).
+- [x] Today shows new applications.
 
 ### 5.4 Backend phase (not now)
 - [ ] Public route served without sign-in; applications written by a rate-limited server action with spam protection.

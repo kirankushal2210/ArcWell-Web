@@ -1,5 +1,7 @@
 # Phase 4 — Check-in review
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** a queue and a split view that lets a coach clear ten check-ins in ten minutes with the keyboard.
 **Size:** 5 days · **Depends on:** Phase 3
 

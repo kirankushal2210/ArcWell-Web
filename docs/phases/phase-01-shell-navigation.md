@@ -1,5 +1,7 @@
 # Phase 1 — Desktop shell and navigation
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** a coach opens Arcwell on a laptop and lands in a desktop workspace: a left navigation rail plus a wide content area.
 **Size:** 4 days · **Depends on:** Phase 0
 

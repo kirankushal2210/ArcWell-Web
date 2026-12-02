@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Icon } from "./icons";
@@ -61,22 +61,55 @@ export function Tabs<T extends string>({
   );
 }
 
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([tabindex="-1"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
 /**
- * The one dialog. Focus moves into it, Escape and a click outside close it, and it is
- * announced with its title. Every pop-up in the app uses this.
+ * What every pop-up needs: focus moves in (to `first`, or the first field), Tab and Shift+Tab
+ * cycle inside, Escape closes, and focus goes back to what opened it on close. Callers may pass a
+ * new onClose each render; the latest is used without re-running the setup, which would pull
+ * focus back to the first field on every keystroke.
  */
-export function Dialog({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  const ref = useRef<HTMLDivElement>(null);
+export function useModal(ref: RefObject<HTMLElement | null>, onClose: () => void, first = "input, select, textarea, button:not([data-close])") {
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>("input, select, textarea, button:not([data-close])")?.focus();
-    const onKey = (e: globalThis.KeyboardEvent) => e.key === "Escape" && onClose();
+    (ref.current?.querySelector<HTMLElement>(first) ?? ref.current?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        close.current();
+        return;
+      }
+      if (e.key !== "Tab" || !ref.current) return;
+      const items = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.getClientRects().length > 0);
+      const head = items[0];
+      const tail = items[items.length - 1];
+      if (!head || !tail) return;
+      const inside = ref.current.contains(document.activeElement);
+      if (e.shiftKey && (document.activeElement === head || !inside)) {
+        e.preventDefault();
+        tail.focus();
+      } else if (!e.shiftKey && (document.activeElement === tail || !inside)) {
+        e.preventDefault();
+        head.focus();
+      }
+    };
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
       before?.focus?.();
     };
-  }, [onClose]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
+/**
+ * The one dialog, built on useModal, announced with its title. Every pop-up in the app uses
+ * this or useModal.
+ */
+export function Dialog({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useModal(ref, onClose);
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-[color-mix(in_srgb,var(--text)_50%,transparent)] p-4" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
       <div ref={ref} className={`max-h-[calc(100vh-32px)] w-full overflow-y-auto rounded-xl border border-line bg-card p-6 shadow-md ${wide ? "max-w-3xl" : "max-w-md"}`} onClick={(e) => e.stopPropagation()}>

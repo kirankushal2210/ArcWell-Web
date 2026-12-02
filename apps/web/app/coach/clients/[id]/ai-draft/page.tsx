@@ -6,6 +6,7 @@ import { Icon } from "@/components/icons";
 import { COACH, FOODS, LIBRARY, PLANS, findClient, findIntake } from "@/lib/data";
 import { DRAFT_RULES_VERSION, draftNextBlock, validateDraft, type DraftRecord } from "@/lib/domain";
 import { intakeRedFlags, latestVersion } from "@/lib/intake";
+import { currentWeek } from "@/lib/blocks";
 
 export const metadata = { title: "AI draft — Arcwell" };
 
@@ -17,7 +18,7 @@ export default async function AiDraftPage({ params }: { params: Promise<{ id: st
   const client = findClient(id);
   if (!client) notFound();
   const plan = PLANS.find((p) => p.clientId === id);
-  const days = plan && plan.status !== "none" ? plan.days : [];
+  const days = plan ? currentWeek(plan) : [];
   const intake = findIntake(client.id);
   const latest = latestVersion(intake);
   const lines = draftNextBlock(days, LIBRARY);

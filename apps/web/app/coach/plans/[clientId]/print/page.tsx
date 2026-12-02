@@ -1,4 +1,6 @@
+import { hasWhiteLabel } from "@/lib/brand";
 import { isoLocal } from "@/lib/domain";
+import { blockOf, currentWeek } from "@/lib/blocks";
 import { notFound } from "next/navigation";
 import { TrainingPlanPrint } from "@/components/PlanPrint";
 import { COACH, LIBRARY, PLANS, findClient } from "@/lib/data";
@@ -17,11 +19,11 @@ export default async function TrainingPlanPrintPage({ params }: { params: Promis
   return (
     <TrainingPlanPrint
       client={{ id: client.id, name: client.name, goal: client.goal }}
-      coach={{ name: COACH.name, email: COACH.email }}
+      coach={{ name: COACH.name, email: COACH.email, branded: hasWhiteLabel(COACH.plan) }}
       today={today}
-      savedDays={plan && plan.status !== "none" ? plan.days : []}
+      savedDays={plan ? currentWeek(plan) : []}
       week={plan?.week ?? 1}
-      weeks={plan?.weeks ?? 8}
+      weeks={plan && plan.status !== "none" ? blockOf(plan).length : plan?.weeks ?? 8}
       library={LIBRARY.map(({ name, demo, cues }) => ({ name, demo, cues }))}
     />
   );

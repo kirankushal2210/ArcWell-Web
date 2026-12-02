@@ -12,19 +12,48 @@ import {
 } from "@/lib/domain";
 import { Button, Field, describe, inputClass } from "./ui";
 import { Icon } from "./icons";
-import { useOnline } from "./hooks";
+import { useAvailability, useOnline } from "./hooks";
+import { SlotPicker } from "./SlotPicker";
+import { WEEKDAY_NAMES, clock12, weekdayOf, type Availability } from "@/lib/booking";
+import { longDate, isoLocal } from "@/lib/domain";
+import { nowStamp } from "@/lib/pipeline";
 
 type Errors = Partial<Record<keyof Answers, string>>;
 
 const DRAFT_KEY = (handle: string) => `arcwell.application-draft.${handle}`;
+
+/** Used when no call hours are passed in, e.g. the preview in Settings: no call step. */
+const NO_HOURS: Availability = { days: Array.from({ length: 7 }, () => ({ on: false, from: "09:00", to: "17:00" })), types: [], bufferMin: 0, noticeHours: 0, onCoachPage: false };
 
 /**
  * The application on a coach's public page. Answers are kept in this tab while typing, so a
  * dropped connection or a reload loses nothing. Sent applications wait in this browser for the
  * coach's leads board until the backend stores them.
  */
-export function ApplicationForm({ page, coachName, source, preview = false }: { page: CoachPage; coachName: string; source: string; preview?: boolean }) {
+export function ApplicationForm({
+  page,
+  coachName,
+  source,
+  preview = false,
+  availability: sampleHours,
+  busy = [],
+}: {
+  page: CoachPage;
+  coachName: string;
+  source: string;
+  preview?: boolean;
+  /** The coach's call hours; when they offer calls on this page, applicants can pick one. */
+  availability?: Availability;
+  /** Calls already booked, so their times show as taken. */
+  busy?: { at: string; minutes: number }[];
+}) {
   const online = useOnline();
+  const [hours] = useAvailability(sampleHours ?? NO_HOURS);
+  const offersCall = !!sampleHours && hours.onCoachPage;
+  const sales = hours.types.find((t) => t.key === "sales");
+  const [wantCall, setWantCall] = useState(false);
+  const [call, setCall] = useState<string | null>(null);
+  const [callError, setCallError] = useState(false);
   const first = coachName.split(" ")[0];
   const [answers, setAnswers] = useState<Answers>({});
   const [errors, setErrors] = useState<Errors>({});
@@ -58,7 +87,7 @@ export function ApplicationForm({ page, coachName, source, preview = false }: { 
 
   const deliver = () => {
     if (!preview) {
-      const app: Application = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: new Date().toISOString(), source, answers };
+      const app: Application = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, at: new Date().toISOString(), source, answers, ...(wantCall && call ? { call } : {}) };
       try {
         const list = parseApplications(window.localStorage.getItem(APPLICATIONS_KEY));
         window.localStorage.setItem(APPLICATIONS_KEY, JSON.stringify([...list, app]));
@@ -81,7 +110,9 @@ export function ApplicationForm({ page, coachName, source, preview = false }: { 
     const found = validateApplication(answers, page);
     setErrors(found);
     setConsentError(!consent);
-    const firstBad = Object.keys(found)[0] ?? (!consent ? "consent" : null);
+    const missingCall = wantCall && !call;
+    setCallError(missingCall);
+    const firstBad = Object.keys(found)[0] ?? (missingCall ? "call" : null) ?? (!consent ? "consent" : null);
     if (firstBad) {
       formRef.current?.querySelector<HTMLElement>(`#ap-${firstBad}`)?.focus();
       return;
@@ -97,6 +128,11 @@ export function ApplicationForm({ page, coachName, source, preview = false }: { 
           <Icon name="check" size={20} />
         </span>
         <p className="mt-3 text-lg font-semibold text-ink">Application sent</p>
+        {wantCall && call ? (
+          <p className="mt-1 text-base text-ink">
+            Your free call: {WEEKDAY_NAMES[weekdayOf(call.slice(0, 10))]} {longDate(call.slice(0, 10))} at {clock12(call.slice(11, 16))}.
+          </p>
+        ) : null}
         <p className="mt-1 text-base text-muted">
           {first} will message you on WhatsApp {page.replyWithin}
           {answers.phone ? ` at ${answers.phone}` : ""}. If you&apos;re a good fit, you&apos;ll join through the Arcwell app.
@@ -198,6 +234,56 @@ export function ApplicationForm({ page, coachName, source, preview = false }: { 
           }
           return <div key={q.key}>{text(q.key, spec.label, { optional: !q.required, inputMode: spec.kind === "number" ? "numeric" : undefined, hint: spec.hint })}</div>;
         })}
+
+      {offersCall ? (
+        <fieldset id="ap-call" tabIndex={-1} className="rounded-lg border border-line p-3 outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]">
+          <legend className="px-1 text-sm font-medium">
+            Free call with {first} <span className="font-normal text-faint">optional</span>
+          </legend>
+          {!wantCall ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-base text-muted">
+                Pick a time for a {sales?.minutes ?? 20}-minute call now, so you don&apos;t have to wait for a reply.
+              </p>
+              <Button variant="secondary" onClick={() => setWantCall(true)}>
+                Pick a time
+              </Button>
+            </div>
+          ) : (
+            <>
+              <SlotPicker
+                availability={hours}
+                minutes={sales?.minutes ?? 20}
+                busy={busy}
+                today={isoLocal(new Date())}
+                now={nowStamp()}
+                value={call}
+                onChange={(s) => {
+                  setCall(s);
+                  setCallError(false);
+                }}
+                label="Free call time"
+              />
+              {callError ? (
+                <p className="mt-2 text-sm text-danger" role="alert">
+                  Pick a time, or choose &ldquo;No call for now&rdquo;.
+                </p>
+              ) : null}
+              <button
+                type="button"
+                className="mt-2 text-sm font-medium text-muted hover:text-brandInk"
+                onClick={() => {
+                  setWantCall(false);
+                  setCall(null);
+                  setCallError(false);
+                }}
+              >
+                No call for now
+              </button>
+            </>
+          )}
+        </fieldset>
+      ) : null}
 
       <div>
         <label className="flex items-start gap-2.5 text-base">

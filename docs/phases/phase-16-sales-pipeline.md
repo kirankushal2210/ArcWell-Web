@@ -1,5 +1,7 @@
 # Phase 16 — Sales pipeline and revenue goal
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** the leads board becomes a sales pipeline: sales calls with outcomes, follow-up reminders, conversion by source, and a monthly revenue goal.
 **Size:** 4 days · **Depends on:** Phase 7 (business), Phase 14 (applications)
 
@@ -65,10 +67,10 @@ On Monday the coach sees: 14 applications last week, 6 calls booked, 3 converted
 
 ## 5. WHAT TO BUILD
 
-- [ ] Book a call with date, time and owner; record outcome and note.
-- [ ] Outcomes move the lead's stage and add to its history.
-- [ ] Overdue follow-ups flagged on Today and the board; follow-up templates.
-- [ ] Conversion-by-source table with period selector and small-sample rule.
-- [ ] Monthly goal setting, progress, gap and clients-needed.
-- [ ] Pipeline value labelled as an estimate.
+- [x] Book a call with date, time and owner; record outcome and note.
+- [x] Outcomes move the lead's stage and add to its history.
+- [x] Overdue follow-ups flagged on Today and the board; follow-up templates.
+- [x] Conversion-by-source table with period selector and small-sample rule.
+- [x] Monthly goal setting, progress, gap and clients-needed.
+- [x] Pipeline value labelled as an estimate.
 - [ ] Backend phase: calls stored, reminders sent, assistants see only their calls.

@@ -1,11 +1,13 @@
+import { hasWhiteLabel } from "@/lib/brand";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { LineChart } from "@/components/charts";
 import { Icon } from "@/components/icons";
 import { PrintButton } from "@/components/PrintButton";
-import { BrandMark } from "@/components/Sidebar";
+import { WorkspaceMark } from "@/components/Brand";
 import { COACH, MEASUREMENTS, PLANS, findClient } from "@/lib/data";
-import { journeyView, longDate, measurementChange, signed, weighInDates, weightChange, isoLocal } from "@/lib/domain";
+import { currentWeek } from "@/lib/blocks";
+import { journeyView, longDate, measurementChange, signed, weighInDates, weightChange, weekSummary, isoLocal } from "@/lib/domain";
 
 export const metadata = { title: "Progress report — Arcwell" };
 
@@ -44,9 +46,8 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
             </p>
           </div>
           <div className="text-right">
-            <div className="flex items-center justify-end gap-2">
-              <BrandMark size={24} />
-              <span className="text-md font-semibold">Arcwell</span>
+            <div className="flex justify-end">
+              <WorkspaceMark enabled={hasWhiteLabel(COACH.plan)} size={24} />
             </div>
             <p className="mt-2 text-sm text-muted">Coach {COACH.name}</p>
             <p className="tnum font-mono text-sm text-muted">{longDate(today)}</p>
@@ -113,7 +114,7 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
           <h2 className="mb-2 text-lg font-semibold">Training</h2>
           <p className="text-base text-muted">
             {plan && plan.status !== "none"
-              ? `Week ${plan.week} of ${plan.weeks}, ${plan.days.length} training days a week. Followed the plan over the last four weeks: ${client.adherence === null ? "not measured yet" : `${client.adherence}% of workouts`}.`
+              ? `Week ${plan.week} of ${plan.weeks}, ${weekSummary(currentWeek(plan))} a week. Followed the plan over the last four weeks: ${client.adherence === null ? "not measured yet" : `${client.adherence}% of workouts`}.`
               : "No training plan yet."}
           </p>
           <p className="mt-4 text-base">{journey.next.text}.</p>

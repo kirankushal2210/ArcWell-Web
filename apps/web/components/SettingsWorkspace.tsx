@@ -5,28 +5,35 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Activity, Client, CoachPage, Lead, TeamMember } from "@/lib/data";
 import { CoachPageEditor } from "./CoachPageEditor";
 import { RemindersSettings } from "./RemindersSettings";
+import { CalendarSettings } from "./CalendarSettings";
+import { MAX_LOGO_BYTES, hasWhiteLabel, type Brand } from "@/lib/brand";
+import { useBrand } from "./Brand";
+import type { Availability } from "@/lib/booking";
 import { Dialog, Tabs } from "./controls";
 import { contrastRatio, inr, relativeDay, validDomain, type PlanUsage, isoLocal } from "@/lib/domain";
 import { Avatar, Button, Card, PageTitle, Pills, SectionTitle, buttonClass, inputClass } from "./ui";
 import { Icon } from "./icons";
 
-export type SettingsTab = "profile" | "reminders" | "page" | "team" | "branding";
-const TABS: Record<SettingsTab, string> = { profile: "Profile", reminders: "Reminders", page: "Coach page", team: "Team", branding: "Branding" };
+export type SettingsTab = "profile" | "reminders" | "calendar" | "page" | "team" | "branding";
+const TABS: Record<SettingsTab, string> = { profile: "Profile", reminders: "Reminders", calendar: "Calendar", page: "Coach page", team: "Team", branding: "Branding" };
 
 type Coach = { name: string; email: string; plan: string; feeInr: number; nextCharge: string };
 
-export function SettingsWorkspace({ coach, usage, team, activity, clients, leads, coachPage, initialTab = "profile" }: { coach: Coach; usage: PlanUsage; team: TeamMember[]; activity: Activity[]; clients: Client[]; leads: Lead[]; coachPage: CoachPage; initialTab?: SettingsTab }) {
+export function SettingsWorkspace({ coach, usage, team, activity, clients, leads, coachPage, availability, initialTab = "profile" }: { coach: Coach; usage: PlanUsage; team: TeamMember[]; activity: Activity[]; clients: Client[]; leads: Lead[]; coachPage: CoachPage; availability: Availability; initialTab?: SettingsTab }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
-  const premium = coach.plan === "Business" || coach.plan === "Elite";
+  // A link to another tab of this page (e.g. "Calendar") changes only the address: follow it.
+  useEffect(() => setTab(initialTab), [initialTab]);
+  const premium = hasWhiteLabel(coach.plan);
   return (
     <div>
-      <PageTitle title="Settings" sub="Your profile, reminders, coach page, team and brand" />
+      <PageTitle title="Settings" sub="Your profile, reminders, call hours, coach page, team and brand" />
       <Tabs<SettingsTab> label="Settings sections" value={tab} onChange={setTab} options={(Object.keys(TABS) as SettingsTab[]).map((k) => ({ key: k, label: TABS[k] }))} />
       {tab === "profile" ? <Profile coach={coach} usage={usage} /> : null}
       {tab === "reminders" ? <RemindersSettings clients={clients} leads={leads} /> : null}
+      {tab === "calendar" ? <CalendarSettings sample={availability} /> : null}
       {tab === "page" ? <CoachPageEditor initial={coachPage} coachName={coach.name} /> : null}
       {tab === "team" ? <Team team={team} activity={activity} clients={clients} premium={premium} owner={coach.name} /> : null}
-      {tab === "branding" ? <Branding premium={premium} /> : null}
+      {tab === "branding" ? <Branding premium={premium} coachName={coach.name} /> : null}
     </div>
   );
 }
@@ -61,11 +68,11 @@ function Profile({ coach, usage }: { coach: Coach; usage: PlanUsage }) {
               <input id="s-email" type="email" defaultValue={coach.email} className={`${inputClass} h-10`} />
             </Row>
             <div className="sm:col-span-2">
-              <Row id="s-booking" label="Session booking link">
+              <Row id="s-booking" label="Your own booking link (optional)">
                 <input id="s-booking" placeholder="https://calendly.com/yourname/session" aria-describedby="s-booking-hint" className={`${inputClass} h-10`} />
               </Row>
               <p id="s-booking-hint" className="mt-1.5 text-sm text-muted">
-                Clients see a “Book a session” button that opens this link.
+                Only if you already use one, like Calendly. Otherwise people book in your hours from <Link href="/coach/settings?tab=calendar" className="font-medium text-brandInk underline">Calendar</Link>.
               </p>
             </div>
           </div>
@@ -341,28 +348,74 @@ function cssColor(name: string): string {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-function Branding({ premium }: { premium: boolean }) {
+type BrandPreview = "workspace" | "sign-in" | "email" | "pdf";
+
+function Branding({ premium, coachName }: { premium: boolean; coachName: string }) {
+  const [stored, store, ready] = useBrand();
   const [defaults, setDefaults] = useState({ primary: "", accent: "", onPrimary: "" });
   const [name, setName] = useState("");
   const [primary, setPrimary] = useState("");
   const [accent, setAccent] = useState("");
   const [logo, setLogo] = useState<string | null>(null);
+  const [logoError, setLogoError] = useState("");
   const [domain, setDomain] = useState("");
   const [saved, setSaved] = useState(false);
+  const [view, setView] = useState<BrandPreview>("workspace");
   const fileRef = useRef<HTMLInputElement>(null);
 
-  // Defaults come from the live design tokens, so "reset" always means the Arcwell brand.
+  // Defaults come from the design tokens as first loaded, so "reset" always means the Arcwell brand.
   useEffect(() => {
     const d = { primary: cssColor("--brand"), accent: cssColor("--accent-2"), onPrimary: cssColor("--on-brand") };
     setDefaults(d);
-    setPrimary(d.primary);
-    setAccent(d.accent);
   }, []);
+  // Start from the brand saved in this browser, once it has been read.
+  useEffect(() => {
+    if (!ready || !defaults.primary) return;
+    setName(stored.name);
+    setPrimary(stored.primary || defaults.primary);
+    setAccent(stored.accent || defaults.accent);
+    setLogo(stored.logo);
+    setDomain(stored.domain);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, defaults.primary]);
 
   const shownName = name.trim() || "Arcwell";
   const ratio = primary && defaults.onPrimary ? contrastRatio(defaults.onPrimary, primary) : null;
   const lowContrast = ratio !== null && ratio < 4.5;
   const domainOk = !domain.trim() || validDomain(domain);
+  const changed = () => setSaved(false);
+
+  const pickLogo = (f: File | undefined) => {
+    if (!f) return;
+    if (f.size > MAX_LOGO_BYTES) {
+      setLogoError(`That file is ${Math.round(f.size / 1024)} KB. Use a logo under ${MAX_LOGO_BYTES / 1024} KB, such as a PNG or SVG.`);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      setLogo(typeof reader.result === "string" ? reader.result : null);
+      setLogoError("");
+      changed();
+    };
+    reader.onerror = () => setLogoError("Couldn't read that file. Try a PNG, JPG or SVG.");
+    reader.readAsDataURL(f);
+  };
+
+  const brand: Brand = {
+    name: name.trim(),
+    primary: primary.toLowerCase() === defaults.primary.toLowerCase() ? "" : primary,
+    accent: accent.toLowerCase() === defaults.accent.toLowerCase() ? "" : accent,
+    logo,
+    domain: domain.trim(),
+  };
+
+  const markStyle = { background: "var(--p)" };
+  const Mark = ({ size }: { size: number }) => (
+    <span className="grid shrink-0 place-items-center overflow-hidden rounded-lg" style={{ ...markStyle, width: size, height: size }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {logo ? <img src={logo} alt="" className="h-full w-full bg-card object-contain" /> : <span className="text-sm font-semibold text-onBrand">{shownName[0]}</span>}
+    </span>
+  );
 
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -378,29 +431,36 @@ function Branding({ premium }: { premium: boolean }) {
         <SectionTitle>Your brand</SectionTitle>
         <Card className="space-y-5">
           <Row id="b-name" label="Workspace name">
-            <input id="b-name" value={name} onChange={(e) => { setName(e.target.value); setSaved(false); }} placeholder="Arcwell" className={`${inputClass} h-10`} />
+            <input id="b-name" value={name} onChange={(e) => { setName(e.target.value); changed(); }} placeholder="Arcwell" className={`${inputClass} h-10`} />
           </Row>
           <div>
             <p className="mb-1.5 text-sm font-medium">Logo</p>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <span className="grid h-12 w-12 place-items-center overflow-hidden rounded-lg border border-line bg-surface">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 {logo ? <img src={logo} alt="Your logo" className="h-full w-full object-contain" /> : <span className="text-xs text-faint">None</span>}
               </span>
-              <input ref={fileRef} type="file" accept="image/png,image/svg+xml,image/jpeg" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) { setLogo(URL.createObjectURL(f)); setSaved(false); } }} />
+              <input ref={fileRef} type="file" accept="image/png,image/svg+xml,image/jpeg" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => pickLogo(e.target.files?.[0])} />
               <Button variant="secondary" onClick={() => fileRef.current?.click()}>
                 Upload logo
               </Button>
               {logo ? (
-                <Button variant="quiet" onClick={() => setLogo(null)}>
+                <Button variant="quiet" onClick={() => { setLogo(null); changed(); }}>
                   Remove
                 </Button>
               ) : null}
             </div>
+            {logoError ? (
+              <p role="alert" className="mt-1.5 text-sm text-danger">
+                {logoError}
+              </p>
+            ) : (
+              <p className="mt-1.5 text-sm text-muted">Square works best. PNG, JPG or SVG under {MAX_LOGO_BYTES / 1024} KB.</p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-4">
-            <ColorField id="b-primary" label="Primary colour" value={primary} onChange={(v) => { setPrimary(v); setSaved(false); }} />
-            <ColorField id="b-accent" label="Accent colour" value={accent} onChange={(v) => { setAccent(v); setSaved(false); }} />
+            <ColorField id="b-primary" label="Primary colour" value={primary} onChange={(v) => { setPrimary(v); changed(); }} />
+            <ColorField id="b-accent" label="Accent colour" value={accent} onChange={(v) => { setAccent(v); changed(); }} />
           </div>
           {ratio !== null ? (
             <p className={`flex items-start gap-2 rounded-lg px-3 py-2 text-sm ${lowContrast ? "bg-tintBrand text-danger" : "bg-tintSuccess text-success"}`} role="status">
@@ -411,11 +471,19 @@ function Branding({ premium }: { premium: boolean }) {
             </p>
           ) : null}
           <Row id="b-domain" label="Your own domain">
-            <input id="b-domain" value={domain} onChange={(e) => { setDomain(e.target.value); setSaved(false); }} placeholder="coach.yourname.in" aria-invalid={!domainOk ? true : undefined} className={`${inputClass} h-10`} />
+            <input id="b-domain" value={domain} onChange={(e) => { setDomain(e.target.value); changed(); }} placeholder="coach.yourname.in" aria-invalid={!domainOk ? true : undefined} aria-describedby="b-domain-hint" className={`${inputClass} h-10`} />
           </Row>
-          <p className="-mt-3 text-sm text-muted">{!domainOk ? "That doesn't look like a domain." : "Optional. Your Arcwell platform address keeps working either way."}</p>
+          <p id="b-domain-hint" className="-mt-3 text-sm text-muted">
+            {!domainOk ? "That doesn't look like a domain." : "Optional. Your sign-in page uses your brand on this domain; your Arcwell address keeps working either way."}
+          </p>
           <div className="flex flex-wrap gap-2 border-t border-line pt-4">
-            <Button onClick={() => setSaved(true)} disabled={lowContrast || !domainOk}>
+            <Button
+              onClick={() => {
+                store(brand);
+                setSaved(true);
+              }}
+              disabled={lowContrast || !domainOk}
+            >
               Save brand
             </Button>
             <Button
@@ -426,56 +494,124 @@ function Branding({ premium }: { premium: boolean }) {
                 setPrimary(defaults.primary);
                 setAccent(defaults.accent);
                 setDomain("");
-                setSaved(false);
+                changed();
               }}
             >
               Reset to Arcwell
             </Button>
           </div>
           {saved ? (
-            <p role="status" className="flex items-center gap-2 text-sm text-success">
-              <Icon name="check" size={14} /> Saved. Sign-in, the sidebar, PDF reports and client emails will carry this brand.
+            <p role="status" className="flex items-start gap-2 text-sm text-success">
+              <Icon name="check" size={14} className="mt-0.5 shrink-0" />
+              {premium
+                ? "Saved. Your workspace, plan PDFs and progress reports carry this brand now. Your sign-in page and client emails follow once your domain and email are connected."
+                : "Saved. It goes live across your workspace, PDFs, sign-in page and client emails when you move to Business or Elite."}
             </p>
           ) : null}
         </Card>
       </div>
 
       <div>
-        <SectionTitle>Preview</SectionTitle>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-[200px_1fr]" style={{ ["--p" as string]: primary || undefined, ["--a" as string]: accent || undefined }}>
-          <div className="rounded-xl bg-nav p-3 text-navText">
-            <div className="flex items-center gap-2 px-1">
-              <span className="grid h-7 w-7 place-items-center overflow-hidden rounded-lg" style={{ background: "var(--p)" }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {logo ? <img src={logo} alt="" className="h-full w-full object-contain" /> : <span className="text-xs font-semibold text-onBrand">{shownName[0]}</span>}
-              </span>
-              <span className="truncate text-sm font-semibold">{shownName}</span>
+        <SectionTitle
+          right={
+            <Pills<BrandPreview>
+              value={view}
+              onChange={setView}
+              label="Preview"
+              options={[
+                { key: "workspace", label: "Workspace" },
+                { key: "sign-in", label: "Sign-in" },
+                { key: "email", label: "Email" },
+                { key: "pdf", label: "PDF" },
+              ]}
+            />
+          }
+        >
+          Preview
+        </SectionTitle>
+        <div style={{ ["--p" as string]: primary || undefined, ["--a" as string]: accent || undefined }}>
+          {view === "workspace" ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-[200px_1fr]">
+              <div className="rounded-xl bg-nav p-3 text-navText">
+                <div className="flex items-center gap-2 px-1">
+                  <Mark size={28} />
+                  <span className="truncate text-sm font-semibold">{shownName}</span>
+                </div>
+                <ul className="mt-4 space-y-1 text-sm">
+                  {["Today", "Clients", "Check-ins", "Plans"].map((n, i) => (
+                    <li key={n} className="rounded-lg px-2.5 py-1.5" style={i === 1 ? { background: "var(--p)", color: "var(--on-brand)" } : undefined}>
+                      <span className={i === 1 ? "" : "text-navMuted"}>{n}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="rounded-xl border border-line bg-bg p-5">
+                <p className="text-md font-semibold">Clients</p>
+                <span className="mt-3 inline-block rounded-lg px-3 py-1.5 text-sm font-medium" style={{ background: "var(--p)", color: "var(--on-brand)" }}>
+                  Message Priya
+                </span>
+                <p className="mt-3 text-sm" style={{ color: "var(--a)" }}>
+                  Goal line and comparisons use your accent
+                </p>
+              </div>
             </div>
-            <ul className="mt-4 space-y-1 text-sm">
-              {["Today", "Clients", "Check-ins", "Plans"].map((n, i) => (
-                <li key={n} className="rounded-lg px-2.5 py-1.5" style={i === 1 ? { background: "var(--p)", color: "var(--on-brand)" } : undefined}>
-                  <span className={i === 1 ? "" : "text-navMuted"}>{n}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="rounded-xl border border-line bg-bg p-5">
-            <p className="text-xs text-muted">Sign-in page</p>
-            <div className="mx-auto mt-3 max-w-[240px] rounded-xl border border-line bg-card p-4 text-center shadow-sm">
-              <span className="mx-auto grid h-9 w-9 place-items-center overflow-hidden rounded-lg" style={{ background: "var(--p)" }}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {logo ? <img src={logo} alt="" className="h-full w-full object-contain" /> : <span className="text-sm font-semibold text-onBrand">{shownName[0]}</span>}
-              </span>
-              <p className="mt-2 text-sm font-semibold">Sign in to {shownName}</p>
-              <span className="mt-3 block rounded-md border border-line px-2 py-1.5 text-left text-xs text-faint">you@email.com</span>
-              <span className="mt-2 block rounded-md py-1.5 text-xs font-medium" style={{ background: "var(--p)", color: "var(--on-brand)" }}>
-                Email me a code
-              </span>
-              <span className="mt-3 block text-xs" style={{ color: "var(--a)" }}>
-                Coached by {shownName}
-              </span>
+          ) : null}
+          {view === "sign-in" ? (
+            <div className="rounded-xl border border-line bg-bg p-5">
+              <p className="text-xs text-muted">{domain.trim() && domainOk ? domain.trim() : "Your sign-in page"}</p>
+              <div className="mx-auto mt-3 max-w-[260px] rounded-xl border border-line bg-card p-4 text-center shadow-sm">
+                <span className="mx-auto block w-fit">
+                  <Mark size={36} />
+                </span>
+                <p className="mt-2 text-sm font-semibold">Sign in to {shownName}</p>
+                <span className="mt-3 block rounded-md border border-line px-2 py-1.5 text-left text-xs text-faint">you@email.com</span>
+                <span className="mt-2 block rounded-md py-1.5 text-xs font-medium" style={{ background: "var(--p)", color: "var(--on-brand)" }}>
+                  Email me a code
+                </span>
+                <span className="mt-3 block text-xs" style={{ color: "var(--a)" }}>
+                  Coached by {shownName}
+                </span>
+              </div>
             </div>
-          </div>
+          ) : null}
+          {view === "email" ? (
+            <div className="rounded-xl border border-line bg-bg p-5">
+              <p className="text-xs text-muted">Check-in reminder, as a client receives it</p>
+              <div className="mt-3 overflow-hidden rounded-xl border border-line bg-card shadow-sm">
+                <div className="flex items-center gap-2 px-4 py-3" style={{ background: "var(--p)" }}>
+                  <Mark size={26} />
+                  <span className="text-sm font-semibold text-onBrand">{shownName}</span>
+                </div>
+                <div className="space-y-2 px-4 py-4 text-sm">
+                  <p>Hi Priya,</p>
+                  <p>Your weekly check-in is due tomorrow. It takes two minutes in the Arcwell app: your weight, a photo, and how the week went.</p>
+                  <span className="inline-block rounded-md px-3 py-1.5 text-xs font-medium" style={{ background: "var(--p)", color: "var(--on-brand)" }}>
+                    Open my check-in
+                  </span>
+                  <p className="pt-1">— {coachName}</p>
+                </div>
+                <p className="border-t border-line px-4 py-2 text-xs text-muted">Sent by {shownName}{shownName === "Arcwell" ? "" : " · runs on Arcwell"}</p>
+              </div>
+            </div>
+          ) : null}
+          {view === "pdf" ? (
+            <div className="rounded-xl border border-line bg-bg p-5">
+              <p className="text-xs text-muted">Top of a training plan PDF</p>
+              <div className="mt-3 rounded-lg border border-line bg-card p-4 shadow-sm">
+                <div className="flex items-start justify-between gap-4 border-b border-line pb-3">
+                  <div>
+                    <p className="text-xs text-muted">Training plan</p>
+                    <p className="text-lg font-semibold">Priya Nair</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Mark size={22} />
+                    <span className="text-sm font-semibold">{shownName}</span>
+                  </div>
+                </div>
+                <p className="mt-3 text-xs text-muted">Day 1 — Lower · Back squat 4 × 6-8 …</p>
+              </div>
+            </div>
+          ) : null}
         </div>
         <p className="mt-3 text-sm text-muted">The client&apos;s phone app keeps the Arcwell brand for now.</p>
       </div>

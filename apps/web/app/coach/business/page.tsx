@@ -1,5 +1,5 @@
 import { BusinessWorkspace, type BusinessTab } from "@/components/BusinessWorkspace";
-import { CLIENTS, COACH, COACH_GOAL, COACH_PAGE, FORMER_CLIENTS, LEADS, MEASUREMENTS, PAST_LEADS, PHOTO_SETS, REVENUE, SALES_CALLS, STORIES, TEAM } from "@/lib/data";
+import { CLIENTS, COACH, COACH_AVAILABILITY, COACH_GOAL, COACH_PAGE, FORMER_CLIENTS, LEADS, MEASUREMENTS, PAST_LEADS, PHOTO_SETS, REVENUE, SALES_CALLS, STORIES, TEAM } from "@/lib/data";
 
 export const metadata = { title: "Business — Arcwell" };
 
@@ -29,6 +29,7 @@ export default async function BusinessPage({ searchParams }: { searchParams: Pro
       coachName={COACH.name}
       initialTab={TABS.find((t) => t === tab) ?? (lead ? "leads" : "overview")}
       initialLead={lead}
+      availability={COACH_AVAILABILITY}
     />
   );
 }

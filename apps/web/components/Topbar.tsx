@@ -5,7 +5,9 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { searchClients, shortDate } from "@/lib/domain";
 import { Icon, type IconName } from "./icons";
-import { Avatar, Kbd } from "./ui";
+import { Avatar, Button, Kbd } from "./ui";
+import { Dialog } from "./controls";
+import { planDraftCount, sessionKeys } from "@/lib/session";
 
 const TITLES: { match: (p: string) => boolean; title: string }[] = [
   { match: (p) => p === "/coach", title: "Clients" },
@@ -52,6 +54,29 @@ export function Topbar({ coachName, clients }: { coachName: string; clients: Fin
 /** The avatar opens the coach menu: profile, plan and billing, sign out. */
 function AccountMenu({ name }: { name: string }) {
   const [open, setOpen] = useState(false);
+  const [confirm, setConfirm] = useState<{ drafts: number } | null>(null);
+  const router = useRouter();
+
+  const askSignOut = () => {
+    setOpen(false);
+    let drafts = 0;
+    try {
+      drafts = planDraftCount(Object.keys(window.sessionStorage));
+    } catch {
+      // Without storage there are no drafts to lose.
+    }
+    setConfirm({ drafts });
+  };
+
+  const signOut = () => {
+    // Drafts and print hand-overs belong to this coach: a shared computer must not keep them.
+    try {
+      for (const k of sessionKeys(Object.keys(window.sessionStorage))) window.sessionStorage.removeItem(k);
+    } catch {
+      // Nothing stored, nothing to clear.
+    }
+    router.push("/sign-in?ended=signed-out");
+  };
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -68,7 +93,6 @@ function AccountMenu({ name }: { name: string }) {
   const items: { href: string; label: string; icon: IconName }[] = [
     { href: "/coach/settings", label: "Profile and settings", icon: "settings" },
     { href: "/coach/billing", label: "Plan and billing", icon: "rupee" },
-    { href: "/sign-in", label: "Sign out", icon: "logout" },
   ];
   return (
     <div ref={ref} className="relative">
@@ -86,7 +110,32 @@ function AccountMenu({ name }: { name: string }) {
               {i.label}
             </Link>
           ))}
+          <button type="button" role="menuitem" onClick={askSignOut} className="mt-1 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-base hover:bg-surface focus:bg-surface">
+            <Icon name="logout" size={15} className="text-muted" />
+            Sign out
+          </button>
         </div>
+      ) : null}
+      {confirm ? (
+        <Dialog title="Sign out of Arcwell?" onClose={() => setConfirm(null)}>
+          <p className="text-base text-muted">
+            {confirm.drafts
+              ? `You have unsaved plan changes for ${confirm.drafts} ${confirm.drafts === 1 ? "client" : "clients"}. Signing out clears them from this computer. Save them first if you want to keep them.`
+              : "Everything is saved. Signing out clears your drafts from this computer, so it's safe on a shared one."}
+          </p>
+          <div className="mt-6 flex justify-end gap-2">
+            {confirm.drafts ? (
+              <Button variant="secondary" onClick={() => { setConfirm(null); router.push("/coach/plans"); }}>
+                Go to my plans
+              </Button>
+            ) : (
+              <Button variant="secondary" onClick={() => setConfirm(null)}>
+                Stay signed in
+              </Button>
+            )}
+            <Button onClick={signOut}>Sign out</Button>
+          </div>
+        </Dialog>
       ) : null}
     </div>
   );
@@ -154,7 +203,7 @@ function ClientSearch({ clients }: { clients: Findable[] }) {
           }}
           role="combobox"
           aria-expanded={open && q.trim().length > 0}
-          aria-controls="client-search-results"
+          aria-controls={open && q.trim() ? "client-search-results" : undefined}
           aria-activedescendant={open && results[sel] ? `cs-${results[sel].id}` : undefined}
           aria-label="Find a client"
           placeholder="Find a client"

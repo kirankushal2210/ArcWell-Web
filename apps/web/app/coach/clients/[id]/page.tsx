@@ -2,11 +2,19 @@ import { notFound } from "next/navigation";
 import Link from "next/link";
 import { ProfileTabs, type ProfileTab } from "@/components/ProfileTabs";
 import { Icon } from "@/components/icons";
-import { CHECK_INS, COACH, MEASUREMENTS, MESSAGES, PHOTO_SETS, PLANS, SAMPLE_WEEK, STORIES, findClient, findIntake } from "@/lib/data";
+import { CHECK_INS, COACH, LIFT_VIDEOS, MEASUREMENTS, MESSAGES, PHOTO_SETS, PLANS, SAMPLE_WEEK, STORIES, findClient, findIntake } from "@/lib/data";
 import { isoLocal } from "@/lib/domain";
 
-/** `?tab=intake` opens the Intake tab, e.g. from the AI draft page to record a clearance. */
-const TAB_PARAM: Record<string, ProfileTab> = { intake: "Intake" };
+/** `?tab=intake` (or workouts, body, diet…) opens that tab, e.g. from the AI draft page to record a clearance. */
+const TAB_PARAM: Record<string, ProfileTab> = {
+  overview: "Overview",
+  intake: "Intake",
+  journey: "Journey",
+  body: "Body & photos",
+  workouts: "Workouts",
+  diet: "Diet",
+  recovery: "Recovery",
+};
 
 /**
  * The client's name as the tab title. An unknown id answers "not found" here, before the coach
@@ -43,6 +51,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
         stories={STORIES.filter((s) => s.clientId === client.id)}
         coachName={COACH.name}
         intake={findIntake(client.id) ?? null}
+        videos={LIFT_VIDEOS.filter((v) => v.clientId === client.id)}
         initialTab={(tab && TAB_PARAM[tab]) || "Overview"}
         today={isoLocal(new Date())}
       />

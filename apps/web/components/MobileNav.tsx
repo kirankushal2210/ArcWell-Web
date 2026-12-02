@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Icon, type IconName } from "./icons";
 import { useOnline } from "./hooks";
-import { isActive, navItems, type NavCounts } from "./Sidebar";
+import { isActive, navItems, useLiveCounts, type NavCounts } from "./Sidebar";
 
 /** Business and the coach's own settings sit behind More; the five daily jobs are one tap away. */
 const MORE: { href: string; label: string; icon: IconName }[] = [
@@ -22,7 +22,8 @@ export function MobileNav({ counts }: { counts: NavCounts }) {
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [path]);
   const moreActive = MORE.some((m) => active(path, m.href));
-  const MAIN = navItems(counts).filter((i) => i.href !== "/coach/business");
+  const live = useLiveCounts(counts);
+  const MAIN = navItems(live).filter((i) => i.href !== "/coach/business");
 
   return (
     <>
@@ -59,7 +60,7 @@ export function MobileNav({ counts }: { counts: NavCounts }) {
             );
           })}
           <li>
-            <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls="more-menu" className={`flex min-h-14 w-full flex-col items-center justify-center gap-0.5 py-1.5 text-2xs ${open || moreActive ? "font-semibold text-brandInk" : "text-muted"}`}>
+            <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls={open ? "more-menu" : undefined} className={`flex min-h-14 w-full flex-col items-center justify-center gap-0.5 py-1.5 text-2xs ${open || moreActive ? "font-semibold text-brandInk" : "text-muted"}`}>
               <Icon name="more" size={20} className="[stroke-width:3]" />
               More
             </button>

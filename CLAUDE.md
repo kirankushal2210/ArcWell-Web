@@ -46,7 +46,7 @@ Yearly = monthly × 10. Upgrades prorated; downgrades at renewal; GST 18% on inv
 - Owner decisions 2026-12-01: no regional languages (English only); half-yearly = monthly × 5.5;
   refunds monthly none / half-yearly 7 days / yearly 15 days, GST deducted; coach page at `/c/{handle}`.
 
-## 3. What is built (phase specs 0–19 in `docs/phases/`, frontend parts; 20 is backend)
+## 3. What is built (phase specs 0–25 in `docs/phases/`, frontend parts; 20 is backend)
 
 | Route | What it does | Phase |
 |---|---|---|
@@ -55,18 +55,19 @@ Yearly = monthly × 10. Upgrades prorated; downgrades at renewal; GST 18% on inv
 | `/coach/clients/[id]` (`?tab=intake`) | Profile: journey track, tabs Overview / Intake / Journey / Body & photos / Workouts / Diet / Recovery; action rail (Message, Review check-in, Renew, Edit plan, report, Make a story, AI draft) all link somewhere | 3, 15, 17 |
 | `/coach/clients/[id]/report` | Printable progress report (browser "Save as PDF") | 3 |
 | `/coach/clients/[id]/ai-draft` | AI draft review: per-line accept/edit/reject, validator checks incl. "Respects the intake", blocked until a doctor's clearance when intake has red flags, monthly cap, Elite gate, draft record | 13, 17 |
-| `/coach/check-ins` | Check-ins (menu name; was "Progress"). Queue + review: J/K, R, Ctrl/⌘+Enter, Esc, ?; bulk mark-reviewed; quick replies; photo viewer | 4 |
+| `/coach/check-ins` (`?tab=videos&video=`) | Check-ins (menu name; was "Progress"). Tabs: Weekly check-ins (queue + review: J/K, R, Ctrl/⌘+Enter, Esc, ?; bulk mark-reviewed; quick replies; photo viewer) and Lift videos (clips filmed in the app: planned vs logged, frame-step player, comments pinned to a moment with drawings, compare with an earlier clip, send + undo; live counts on the rail and Today) | 4, 25 |
 | `/coach/messages` | Inbox: send, photo/PDF attach, voice notes (MediaRecorder), search, broadcast, offline/retry | 5 |
-| `/coach/plans` | Plans → Workouts. Plan board + builder: day columns, sets/reps/rest/load, drag + Alt+↑↓ reorder, library picker, templates, clone, next block, autosave draft, diff, conflict check | 6 |
+| `/coach/plans` | Plans → Workouts. Plan board + builder: day columns, sets/reps/rest/load/RPE range, primer/main/finisher, day notes, rest days (shapes match the mobile `PlannedExercise`/`TrainingDay`; `mobileWeek()` maps them), drag + Alt+↑↓ reorder, library picker, templates, clone, next block, autosave draft, diff, conflict check. 2026-12-02: multi-week phases (week strip, later weeks follow edits, All weeks overview, own templates, Alt+←→ moves to another day), Apply a progression, set-by-set rows + supersets, Sheet view, import from .xlsx/CSV/pasted cells, Download as CSV | 6, 21–24 |
 | `/coach/plans/diet` | Plans → Diet plans: meal-slot diet builder with live totals, intake line (diet type, allergies) | 8, 17 |
 | `/coach/plans/[clientId]/print`, `/coach/plans/diet/[clientId]/print` | Printable workout and diet plans (A4, browser "Save as PDF"); unsaved builder edits handed over via sessionStorage | 18 |
-| `/coach/business` (`?tab=` leads, money, stories, churn, `?lead=`) | Tabs: Overview (monthly goal, pipeline estimate, where clients come from), Leads (6-stage board, book a call, call outcomes, follow-up messages), Payments and income, Stories (consent-gated), Who left | 7, 15, 16 |
-| `/coach/billing` (+ `/[invoice]`) | Plans and pricing, prorated upgrade preview, GST invoices (printable) | 7 |
+| `/coach/business` (`?tab=` leads, money, stories, churn, `?lead=`) | Tabs: Overview (monthly goal, pipeline estimate, where clients come from), Leads (6-stage board or week calls calendar, book a call from free slots in the coach's hours, call outcomes, follow-up messages), Payments and income, Stories (consent-gated), Who left | 7, 15, 16, 20C |
+| `/coach/billing` (+ `/[invoice]`) | Plans and pricing (monthly / half-yearly ×5.5 / yearly ×10), prorated upgrade preview, refund rules, GST invoices (printable, refund note and request) | 7, 20D |
+| `/refunds` | Public refund policy (draft wording for the owner; processing time not stated yet) | 20D |
 | `/coach/library` | Plans → Exercise and food library: exercises (cues, custom + video), Indian foods, recipes | 8 |
-| `/coach/settings` (`?tab=`) | Tabs: Profile, Reminders (six rules, quiet hours, pauses, next 7 days), Coach page (Phase 14 editor), Team (assistants, assign, revoke, activity, permissions), Branding (live preview, contrast check, domain) | 9–10 |
+| `/coach/settings` (`?tab=`) | Tabs: Profile, Reminders (six rules, quiet hours, pauses, next 7 days), Calendar (weekly call hours, call types, notice, free call on coach page), Coach page (Phase 14 editor), Team (assistants, assign, revoke, activity, permissions), Branding (saved; previews workspace/sign-in/email/PDF; applied to the shell, plan PDFs and report on Business/Elite) | 9–10, 20C |
 | `/coach/get-started` | Onboarding: profile → first client → first week → invite → review | — |
-| `/c/[handle]` | Public coach page + application form (no sign-in); applications become New leads | 14 |
-| `/sign-in` | Email-code sign-in UI (no real auth: any 6 digits continue) | 0 |
+| `/c/[handle]` | Public coach page + application form (no sign-in), with an optional free call picked from the coach's hours; applications become New leads (Call booked when a call was picked) | 14, 20C |
+| `/sign-in` (`?ended=expired&next=` or `?ended=signed-out`) | Email-code sign-in UI (no real auth: any 6 digits continue); session-ended and signed-out states; sign-out asks first and clears this tab's drafts | 0 |
 | everywhere | Dark rail ≥1024 px (6 items, real badge counts), 6-tab phone bar below; client search in the top bar (Ctrl/⌘+K); skip link; loading/error/not-found; offline banner; account menu | 1, 11 |
 
 Everything that "saves" or "sends" changes state in the page only (and some drafts in
@@ -83,13 +84,21 @@ apps/web/
     ui.tsx              Card, Button/buttonClass, Pills, Stat, Avatar, StatusBadge,
                         AdherenceMeter (signature "plates on a bar"), Field, inputClass, Kbd
     charts.tsx          LineChart (axes, goal line, latest label), Bars, ProgressRing; no library
-    hooks.ts            useOnline, useUnsavedGuard
+    hooks.ts            useOnline, useUnsavedGuard, useAvailability, useVideoReviews
   lib/data.ts           ALL sample data and types. The backend later replaces this module only.
   lib/domain.ts         ALL pure logic (filters, journey, retention, diffs, pricing, GST, diet…)
   lib/onboarding.ts     onboarding draft logic and the exercise-line parser
-  lib/intake.ts, pipeline.ts, stories.ts, reminders.ts, print.ts, breakpoints.ts
-                        pure logic per feature (phases 15–19); same rules as domain.ts
-  components/controls.tsx  "use client" Tabs, Dialog, SectionNav (+ PLANS_LINKS)
+  lib/intake.ts, pipeline.ts, stories.ts, reminders.ts, print.ts, breakpoints.ts,
+  lib/booking.ts, brand.ts, session.ts,
+  lib/blocks.ts (weeks of a phase, saved plans), progression.ts, sets.ts, sheet.ts,
+  lib/xlsx.ts (reads .xlsx with the browser's unzip), videos.ts
+                        pure logic per feature (phases 15–25); same rules as domain.ts
+  components/controls.tsx  "use client" Tabs, Dialog, useModal (focus trap, Esc, focus return), SectionNav (+ PLANS_LINKS)
+  components/Brand.tsx  useBrand, BrandStyle, WorkspaceMark (white-label); BrandMark.tsx the Arcwell mark
+  components/SlotPicker.tsx  date chips + free times, used by Book a call and the coach page
+  components/ProgressionDialog, ImportDialog, SheetView  builder parts (phases 22, 24)
+  components/LiftVideos, VideoPlayer, CheckInsArea, ClientVideos  lift videos (phase 25)
+  public/samples/lifts/*.mp4  sample clips: drawn shapes made with ffmpeg, no people
   middleware.ts         unknown client/invoice ids answer a real 404 before streaming
                         (app/coach/loading.tsx would otherwise send 200)
 ```
@@ -133,18 +142,26 @@ browser pane. Gotchas seen on this machine:
 
 ## 7. What comes next
 
-1. Owner review of every screen (phases 14–19 and the usability redesign are built, on the
-   `frontend-gaps` branch / PR); polish from their feedback. Measurements: `docs/performance.md`.
-2. **Growth phases 14–19 (built 2026-12-01; agreed 2026-11-30 after studying IOC System and
+1. Owner review of every screen; polish from their feedback. Phase-by-phase status:
+   `docs/status.md`. Measurements: `docs/performance.md`. The 2026-12-01 frontend finish
+   (billing half-yearly + refunds, builder RPE/rest days, booking calendar, session screens,
+   white-label, keyboard/screen-reader fixes, diet swaps) is on the `frontend-finish` branch.
+   Owner inputs still needed: refund processing time and final refund wording; a human
+   screen-reader pass; a 5-coach trial.
+2. **Tonnage phases 21–25 (built 2026-12-02, after studying traintonnage.com):** 21 multi-week
+   blocks · 22 apply a progression · 23 set-by-set rows, set types, supersets · 24 spreadsheet
+   import + Sheet view + CSV export · 25 client lift videos with timestamped comments. Specs in
+   `docs/phases/phase-21…25`. The app-side changes they need are listed in `docs/status.md`.
+3. **Growth phases 14–19 (built 2026-12-01; agreed 2026-11-30 after studying IOC System and
    Prim):** 14 coach page + applications into Leads · 15 transformation stories from logged
    data, consent-gated · 16 sales pipeline, conversion by source, revenue goal · 17 intake and
    health form with red flags · 18 branded plan and diet PDFs · 19 automated reminders
    (screens). Specs in `docs/phases/phase-14…19`.
-3. **Phase 20 (backend phase):** Indian food data at scale, booking calendar, half-yearly
+4. **Phase 20 (backend phase):** Indian food data at scale, booking calendar, half-yearly
    billing + refund policy (regional languages dropped). Spec in `docs/phases/phase-20-backend-additions.md`.
-4. **Backend phase** (only when the owner starts it): merge into the `arcwell` mobile repo as
+5. **Backend phase** (only when the owner starts it): merge into the `arcwell` mobile repo as
    `web/`; Supabase auth (email code, httpOnly cookie, middleware guard); replace `lib/data.ts`
    with queries returning the same shapes; invite links that connect a client's app to the
    coach; plans saved here appear in the app; client logs flow back; RLS-proven teams.
-5. Open items: real food/exercise datasets with licences recorded (Phase 8); AI drafting on the
+6. Open items: real food/exercise datasets with licences recorded (Phase 8); AI drafting on the
    server (Phase 13); performance measurements (Phase 11); hardening and launch (Phase 12).

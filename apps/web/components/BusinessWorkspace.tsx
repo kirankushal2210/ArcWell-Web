@@ -36,6 +36,7 @@ import {
   inrCompact,
   leadDue,
   longDate,
+  applicationCalls,
   mergeApplications,
   parseApplications,
   pctChange,
@@ -46,7 +47,9 @@ import { Avatar, Button, Card, Empty, Field, PageTitle, Pills, SectionTitle, Sta
 import { Dialog, Tabs } from "./controls";
 import { Bars } from "./charts";
 import { Icon } from "./icons";
-import { useOnline } from "./hooks";
+import { useAvailability, useOnline } from "./hooks";
+import { SlotPicker } from "./SlotPicker";
+import { WEEKDAY_SHORT, busyFor, callsByDate, clock12, weekDates, weekdayOf, type Availability } from "@/lib/booking";
 import { StoryLibrary } from "./StoryLibrary";
 
 export type BusinessTab = "overview" | "leads" | "money" | "stories" | "churn";
@@ -78,7 +81,10 @@ export function BusinessWorkspace({
   coachName,
   initialTab = "overview",
   initialLead,
+  availability: sampleHours,
 }: {
+  /** The coach's call hours, until the copy saved in this browser is read. */
+  availability: Availability;
   clients: Client[];
   leads: Lead[];
   calls: SalesCall[];
@@ -98,6 +104,7 @@ export function BusinessWorkspace({
   const [tab, setTab] = useState<BusinessTab>(initialTab);
   const [leads, setLeads] = useState(initialLeads);
   const [calls, setCalls] = useState(initialCalls);
+  const [hours] = useAvailability(sampleHours);
   const [goal, setGoal] = useState(goalInr);
   // Payments recorded this session; they count toward this month's income and the goal.
   const [pay, setPay] = useState<Record<string, PayState>>({});
@@ -106,7 +113,12 @@ export function BusinessWorkspace({
   // Applications from the coach page wait in this browser until the backend stores them;
   // they join the board as New leads, including ones sent from another tab while this is open.
   useEffect(() => {
-    const pick = (raw: string | null) => setLeads((l) => mergeApplications(l, parseApplications(raw), coachPage));
+    const pick = (raw: string | null) => {
+      const apps = parseApplications(raw);
+      setLeads((l) => mergeApplications(l, apps, coachPage));
+      const booked = applicationCalls(apps, callers[0] ?? coachName);
+      setCalls((cs) => [...cs, ...booked.filter((b) => !cs.some((c) => c.id === b.id))]);
+    };
     try {
       pick(window.localStorage.getItem(APPLICATIONS_KEY));
     } catch {
@@ -115,6 +127,7 @@ export function BusinessWorkspace({
     const onStorage = (e: StorageEvent) => e.key === APPLICATIONS_KEY && pick(e.newValue);
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coachPage]);
   const open = leads.filter((l) => l.stage !== "Converted" && l.stage !== "Lost");
   const due = leads.filter((l) => leadDue(l));
@@ -130,7 +143,7 @@ export function BusinessWorkspace({
           <Overview clients={clients} revenue={revenue} openLeads={open.length} dueLeads={due.length} former={former} />
         </>
       ) : null}
-      {tab === "leads" ? <LeadsBoard leads={leads} setLeads={setLeads} calls={calls} setCalls={setCalls} callers={callers} initialLead={initialLead} /> : null}
+      {tab === "leads" ? <LeadsBoard leads={leads} setLeads={setLeads} calls={calls} setCalls={setCalls} callers={callers} initialLead={initialLead} availability={hours} /> : null}
       {tab === "money" ? <Money clients={clients} pay={pay} setPay={setPay} /> : null}
       {tab === "stories" ? <StoryLibrary stories={stories} clients={clients} measurements={measurements} photoSets={photoSets} coachName={coachName} coachHandle={coachPage.handle} /> : null}
       {tab === "churn" ? <Churn former={former} clients={clients} /> : null}
@@ -369,6 +382,7 @@ function LeadsBoard({
   setCalls,
   callers,
   initialLead,
+  availability,
 }: {
   leads: Lead[];
   setLeads: (fn: (l: Lead[]) => Lead[]) => void;
@@ -376,8 +390,10 @@ function LeadsBoard({
   setCalls: (fn: (c: SalesCall[]) => SalesCall[]) => void;
   callers: string[];
   initialLead?: string;
+  availability: Availability;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
+  const [view, setView] = useState<"board" | "calls">("board");
   const today = isoLocal(new Date());
   const lead = leads.find((l) => l.id === openId);
   const detailRef = useRef<HTMLElement>(null);
@@ -416,15 +432,33 @@ function LeadsBoard({
   const now = nowStamp();
 
   return (
+    <>
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <Pills<"board" | "calls">
+        value={view}
+        onChange={setView}
+        label="Leads view"
+        options={[
+          { key: "board", label: "Board" },
+          { key: "calls", label: "Calls calendar", count: calls.filter((c) => !c.outcome && c.at > now).length },
+        ]}
+      />
+      <Link href="/coach/settings?tab=calendar" className="text-sm font-medium text-muted hover:text-brandInk">
+        Your call hours
+      </Link>
+    </div>
     <div className="grid grid-cols-1 gap-5 2xl:grid-cols-[minmax(0,1fr)_340px]">
+      {view === "calls" ? (
+        <CallsCalendar calls={calls} leads={leads} today={today} now={now} openId={openId} onOpen={setOpenId} availability={availability} />
+      ) : (
       <div className="pb-2 lg:overflow-x-auto">
         <div className="grid grid-cols-1 gap-3 lg:min-w-[1120px] lg:grid-cols-6">
           {LEAD_STAGES.map((stage) => {
             const items = leads.filter((l) => l.stage === stage);
             return (
-              <section key={stage} aria-labelledby={`lead-${stage}`} className="flex min-w-0 flex-col rounded-xl border border-line bg-surface">
+              <section key={stage} aria-labelledby={`lead-${stage.replace(/\s+/g, "-")}`} className="flex min-w-0 flex-col rounded-xl border border-line bg-surface">
                 <header className="flex items-center justify-between border-b border-line px-3 py-2.5">
-                  <h2 id={`lead-${stage}`} className="flex items-center gap-2 text-base font-semibold">
+                  <h2 id={`lead-${stage.replace(/\s+/g, "-")}`} className="flex items-center gap-2 text-base font-semibold">
                     <span className={`h-2 w-2 rounded-full ${STAGE_STYLE[stage].dot}`} aria-hidden />
                     {stage}
                   </h2>
@@ -485,12 +519,16 @@ function LeadsBoard({
         </div>
       </div>
 
+      )}
+
       <aside ref={detailRef} className="scroll-mt-20">
         {lead ? (
           <LeadDetail
             key={lead.id}
             lead={lead}
             calls={calls.filter((c) => c.leadId === lead.id)}
+            allCalls={calls}
+            availability={availability}
             callers={callers}
             onUpdate={update}
             onCommit={commit}
@@ -501,12 +539,15 @@ function LeadsBoard({
         )}
       </aside>
     </div>
+    </>
   );
 }
 
 function LeadDetail({
   lead,
   calls,
+  allCalls,
+  availability,
   callers,
   onUpdate,
   onCommit,
@@ -514,6 +555,9 @@ function LeadDetail({
 }: {
   lead: Lead;
   calls: SalesCall[];
+  /** Everyone's calls, so the booking picker can show who is free. */
+  allCalls: SalesCall[];
+  availability: Availability;
   callers: string[];
   onUpdate: (id: string, patch: Partial<Lead>, note?: string) => void;
   onCommit: (next: { lead: Lead; call: SalesCall }) => void;
@@ -638,6 +682,8 @@ function LeadDetail({
           lead={lead}
           existing={upcoming}
           callers={callers}
+          calls={allCalls}
+          availability={availability}
           onClose={() => setBooking(false)}
           onBook={(call) => {
             onCommit(bookCall(lead, call, today, !!upcoming));
@@ -700,44 +746,46 @@ function BookCallDialog({
   lead,
   existing,
   callers,
+  calls,
+  availability,
   onClose,
   onBook,
 }: {
   lead: Lead;
   existing?: SalesCall;
   callers: string[];
+  calls: SalesCall[];
+  availability: Availability;
   onClose: () => void;
   onBook: (call: SalesCall) => void;
 }) {
   const today = isoLocal(new Date());
+  const now = nowStamp();
+  const [mode, setMode] = useState<"hours" | "other">("hours");
+  const [slot, setSlot] = useState<string | null>(null);
   const [date, setDate] = useState(existing ? callDate(existing) : addDays(today, 1));
   const [time, setTime] = useState(existing ? existing.at.slice(11, 16) : "19:00");
   const [owner, setOwner] = useState(existing?.owner ?? callers[0] ?? "");
   const [error, setError] = useState<string | undefined>();
+  const sales = availability.types.find((t) => t.key === "sales");
+  // The call being moved doesn't block its own time.
+  const busy = useMemo(() => busyFor(calls.filter((c) => c.id !== existing?.id), owner, availability), [calls, existing?.id, owner, availability]);
 
   return (
-    <Dialog title={existing ? `Change the call with ${lead.name}` : `Book a call with ${lead.name}`} onClose={onClose}>
+    <Dialog title={existing ? `Change the call with ${lead.name}` : `Book a call with ${lead.name}`} onClose={onClose} wide>
       <form
         className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          const at = `${date}T${time}`;
-          if (!date || !time) return setError("Pick a date and a time.");
-          if (at <= nowStamp()) return setError("Pick a time that hasn't passed yet.");
+          const at = mode === "hours" ? slot : `${date}T${time}`;
+          if (!at || (mode === "other" && (!date || !time))) return setError(mode === "hours" ? "Pick a time." : "Pick a date and a time.");
+          if (at <= now) return setError("Pick a time that hasn't passed yet.");
           onBook({ id: existing?.id ?? `k-${lead.id}-${Date.now()}`, leadId: lead.id, at, owner });
         }}
       >
-        <div className="grid grid-cols-2 gap-3">
-          <Field id="call-date" label="Date" error={error}>
-            <input {...describe("call-date", error)} type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} className={`${inputClass} h-10`} />
-          </Field>
-          <Field id="call-time" label="Time">
-            <input id="call-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className={`${inputClass} h-10`} />
-          </Field>
-        </div>
         {callers.length > 1 ? (
           <Field id="call-owner" label="Who takes the call">
-            <select id="call-owner" value={owner} onChange={(e) => setOwner(e.target.value)} className={`${inputClass} h-10`}>
+            <select id="call-owner" value={owner} onChange={(e) => { setOwner(e.target.value); setSlot(null); }} className={`${inputClass} h-10`}>
               {callers.map((c, i) => (
                 <option key={c} value={c}>
                   {c}
@@ -746,10 +794,45 @@ function BookCallDialog({
               ))}
             </select>
           </Field>
+        ) : null}
+        <Pills<"hours" | "other">
+          value={mode}
+          onChange={(m) => { setMode(m); setError(undefined); }}
+          label="How to pick the time"
+          options={[
+            { key: "hours", label: "In your call hours" },
+            { key: "other", label: "Another time" },
+          ]}
+        />
+        {mode === "hours" ? (
+          <>
+            <p className="text-sm text-muted">
+              {sales ? `${sales.name}, ${sales.minutes} minutes.` : ""} Crossed-out times are already booked or too soon.
+            </p>
+            <SlotPicker
+              availability={availability}
+              minutes={sales?.minutes ?? 30}
+              busy={busy}
+              today={today}
+              now={now}
+              value={slot}
+              onChange={(s) => { setSlot(s); setError(undefined); }}
+              label="Call time"
+            />
+            {error ? <p className="text-sm text-danger" role="alert">{error}</p> : null}
+          </>
         ) : (
-          <p className="text-base text-muted">You take this call.</p>
+        <div className="grid grid-cols-2 gap-3">
+          <Field id="call-date" label="Date" error={error}>
+            <input {...describe("call-date", error)} type="date" min={today} value={date} onChange={(e) => setDate(e.target.value)} className={`${inputClass} h-10`} />
+          </Field>
+          <Field id="call-time" label="Time">
+            <input id="call-time" type="time" value={time} onChange={(e) => setTime(e.target.value)} className={`${inputClass} h-10`} />
+          </Field>
+        </div>
         )}
-        <p className="text-sm text-muted">The call shows on Today for that day. Reminders go out once the backend is connected.</p>
+        {callers.length > 1 ? null : <p className="text-base text-muted">You take this call.</p>}
+        <p className="text-sm text-muted">The call shows on Today and in the calls calendar. Reminders and Google Calendar sync start once the backend is connected.</p>
         <div className="flex justify-end gap-2">
           <Button variant="quiet" onClick={onClose}>
             Cancel
@@ -989,5 +1072,98 @@ function Churn({ former, clients }: { former: FormerClient[]; clients: Client[] 
         </Card>
       </div>
     </div>
+  );
+}
+
+/**
+ * Every sales call by day, a week at a time, with the coach's hours for each day. A call opens
+ * its lead. Calls from the coach page show here as soon as someone books one.
+ */
+function CallsCalendar({
+  calls,
+  leads,
+  today,
+  now,
+  openId,
+  onOpen,
+  availability,
+}: {
+  calls: SalesCall[];
+  leads: Lead[];
+  today: string;
+  now: string;
+  openId: string | null;
+  onOpen: (id: string) => void;
+  availability: Availability;
+}) {
+  const [offset, setOffset] = useState(0);
+  const dates = weekDates(today, offset);
+  const byDate = callsByDate(calls, dates);
+  const name = (id: string) => leads.find((l) => l.id === id)?.name ?? "Lead";
+  const range = `${longDate(dates[0] ?? today)} – ${longDate(dates[6] ?? today)}`;
+  const total = dates.reduce((n, d) => n + (byDate[d]?.length ?? 0), 0);
+  return (
+    <section aria-label="Calls calendar" className="min-w-0">
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <Button variant="secondary" onClick={() => setOffset((o) => o - 1)} aria-label="Previous week" className="w-10 px-0">
+          <Icon name="chevron" size={18} className="rotate-180" />
+        </Button>
+        <Button variant="secondary" onClick={() => setOffset((o) => o + 1)} aria-label="Next week" className="w-10 px-0">
+          <Icon name="chevron" size={18} />
+        </Button>
+        {offset !== 0 ? (
+          <Button variant="quiet" onClick={() => setOffset(0)}>
+            This week
+          </Button>
+        ) : null}
+        <h2 className="tnum ml-1 font-mono text-base font-medium" aria-live="polite">
+          {range} <span className="font-sans text-sm font-normal text-muted">· {total} {total === 1 ? "call" : "calls"}</span>
+        </h2>
+      </div>
+      <div className="pb-2 lg:overflow-x-auto">
+        <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:min-w-[980px] lg:grid-cols-7">
+          {dates.map((d) => {
+            const h = availability.days[weekdayOf(d)];
+            const list = byDate[d] ?? [];
+            const isToday = d === today;
+            return (
+              <li key={d} className={`flex min-h-[160px] flex-col rounded-xl border bg-surface ${isToday ? "border-brand" : "border-line"}`}>
+                <div className="border-b border-line px-3 py-2">
+                  <p className="flex items-baseline justify-between gap-2">
+                    <span className="text-base font-semibold">
+                      {WEEKDAY_SHORT[weekdayOf(d)]} <span className="tnum font-mono font-medium">{Number(d.slice(8, 10))}</span>
+                    </span>
+                    {isToday ? <span className="text-xs font-medium text-brandInk">Today</span> : null}
+                  </p>
+                  <p className="tnum text-xs text-muted">{h?.on ? `${clock12(h.from)} – ${clock12(h.to)}` : "No call hours"}</p>
+                </div>
+                <ul className="flex-1 space-y-1.5 p-2">
+                  {list.length === 0 ? <li className="px-1 py-2 text-xs text-muted">No calls</li> : null}
+                  {list.map((c) => {
+                    const past = c.at <= now;
+                    return (
+                      <li key={c.id}>
+                        <button
+                          type="button"
+                          onClick={() => onOpen(c.leadId)}
+                          aria-current={openId === c.leadId ? "true" : undefined}
+                          className={`block w-full rounded-lg border bg-card px-2.5 py-2 text-left shadow-sm transition-colors duration-[120ms] ease-quiet hover:border-strong ${openId === c.leadId ? "border-brand" : "border-line"} ${past && c.outcome ? "opacity-70" : ""}`}
+                        >
+                          <span className="tnum block font-mono text-sm font-medium text-recovery">{callTime(c)}</span>
+                          <span className="block truncate text-sm font-medium">{name(c.leadId)}</span>
+                          <span className="block truncate text-xs text-muted">
+                            {c.outcome ? OUTCOMES.find((o) => o.key === c.outcome)?.label : past ? "Add the outcome" : c.owner}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </section>
   );
 }

@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./icons";
+import { useModal } from "./controls";
 
 export type LightboxItem = { title: string; caption: string };
 
@@ -23,17 +24,12 @@ export function Lightbox({
   onClose: () => void;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
-  const opener = useRef<Element | null>(null);
-
-  useEffect(() => {
-    opener.current = document.activeElement;
-    closeRef.current?.focus();
-    return () => (opener.current as HTMLElement | null)?.focus?.();
-  }, []);
+  const box = useRef<HTMLDivElement>(null);
+  // Focus in, Tab kept inside, Escape closes, focus back to the photo that opened it.
+  useModal(box, onClose, "button[data-lightbox-close]");
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
       if (e.key === "ArrowRight") onIndex((index + 1) % items.length);
       if (e.key === "ArrowLeft") onIndex((index - 1 + items.length) % items.length);
     };
@@ -46,12 +42,12 @@ export function Lightbox({
 
   return createPortal(
     <div className="fixed inset-0 z-50 grid place-items-center bg-[color-mix(in_srgb,var(--text)_72%,transparent)] p-6" role="dialog" aria-modal="true" aria-label={`${item.title}, ${index + 1} of ${items.length}`} onClick={onClose}>
-      <div className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
         <div className="mb-3 flex items-center justify-between text-card">
           <p className="text-md font-medium">
             {item.title} <span className="tnum font-mono text-sm opacity-75">· {index + 1} of {items.length}</span>
           </p>
-          <button ref={closeRef} type="button" onClick={onClose} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-lg text-card transition-colors duration-[120ms] ease-quiet hover:bg-[color-mix(in_srgb,var(--card)_15%,transparent)]">
+          <button ref={closeRef} data-lightbox-close type="button" onClick={onClose} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-lg text-card transition-colors duration-[120ms] ease-quiet hover:bg-[color-mix(in_srgb,var(--card)_15%,transparent)]">
             <Icon name="close" size={18} />
           </button>
         </div>

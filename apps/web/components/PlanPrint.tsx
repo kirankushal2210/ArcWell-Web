@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import type { Food, PlanDay } from "@/lib/data";
-import { dietTotals, longDate, parseSavedPlan } from "@/lib/domain";
+import type { DietType, Food, PlanDay } from "@/lib/data";
+import { PHASE_LABEL, dietTotals, isRestDay, longDate, rpeLabel, setsSummary, weekSummary } from "@/lib/domain";
+import { groupInfo, groupRest } from "@/lib/sets";
+import { parseSavedPlan } from "@/lib/blocks";
 import {
   DIET_PRINT_KEY,
   PLAN_PRINT_KEY,
   PLAN_SAVED_KEY,
   SAMPLE_DIET_DAY,
+  foodSwaps,
   householdMeasure,
   otherNames,
   parseDietPrint,
@@ -20,9 +23,10 @@ import {
 import { Button, Empty, buttonClass } from "./ui";
 import { Icon } from "./icons";
 import { PrintButton } from "./PrintButton";
-import { BrandMark } from "./Sidebar";
+import { WorkspaceMark } from "./Brand";
 
-type Coach = { name: string; email: string };
+/** `branded`: white-label is on the coach's plan, so their logo and name head the page. */
+type Coach = { name: string; email: string; branded?: boolean };
 type PrintClient = { id: string; name: string; goal: string };
 
 /* ------------------------------------------------------------ the button */
@@ -32,13 +36,13 @@ type PrintClient = { id: string; name: string; goal: string };
  * opens it. `window.open` without "noopener" copies this tab's sessionStorage into the new
  * tab, which is how unsaved edits reach the print page.
  */
-export function DownloadPdfButton({ href, disabledReason, onPrepare }: { href: string; disabledReason?: string; onPrepare: () => void }) {
+export function DownloadPdfButton({ href, disabledReason, onPrepare, label = "Download PDF" }: { href: string; disabledReason?: string; onPrepare: () => void; label?: string }) {
   const reasonId = useId();
   if (disabledReason) {
     return (
       <span title={disabledReason}>
         <Button variant="secondary" disabled aria-describedby={reasonId}>
-          <Icon name="send" size={14} /> Download PDF
+          <Icon name="send" size={14} /> {label}
         </Button>
         <span id={reasonId} className="sr-only">
           {disabledReason}
@@ -58,7 +62,7 @@ export function DownloadPdfButton({ href, disabledReason, onPrepare }: { href: s
         window.open(href, "_blank");
       }}
     >
-      <Icon name="send" size={14} /> Download PDF
+      <Icon name="send" size={14} /> {label}
       <span className="sr-only"> (opens in a new tab)</span>
     </a>
   );
@@ -120,9 +124,8 @@ function DocHeader({ kind, client, coach, line }: { kind: string; client: PrintC
         <p className="mt-1 text-md text-muted">{line}</p>
       </div>
       <div className="shrink-0 text-right">
-        <div className="print-exact flex items-center justify-end gap-2">
-          <BrandMark size={24} />
-          <span className="text-md font-semibold">Arcwell</span>
+        <div className="flex justify-end">
+          <WorkspaceMark enabled={!!coach.branded} size={24} />
         </div>
         <p className="mt-2 text-sm text-muted">Coach {coach.name}</p>
       </div>
@@ -161,7 +164,7 @@ export function TrainingPlanPrint({
   today,
   savedDays,
   week: savedWeek,
-  weeks,
+  weeks: savedWeeks,
   library,
 }: {
   client: PrintClient;
@@ -175,6 +178,7 @@ export function TrainingPlanPrint({
 }) {
   const [days, setDays] = useState(savedDays);
   const [week, setWeek] = useState(savedWeek);
+  const [weeks, setWeeks] = useState(savedWeeks);
   const [source, setSource] = useState<PlanSource>("saved");
   const [notes, setNotes] = useState(true);
   const [restLoad, setRestLoad] = useState(true);
@@ -187,14 +191,19 @@ export function TrainingPlanPrint({
       if (handed) {
         setDays(handed.days);
         setWeek(handed.week);
+        if (handed.weeks) setWeeks(handed.weeks);
         setSource(handed.unsaved ? "unsaved" : "saved");
         return;
       }
-      const saved = parseSavedPlan(window.localStorage.getItem(PLAN_SAVED_KEY(client.id)));
-      if (saved) setDays(saved.days);
+      const saved = parseSavedPlan(window.localStorage.getItem(PLAN_SAVED_KEY(client.id)), savedWeeks);
+      if (saved?.weeks.length) {
+        setWeeks(saved.weeks.length);
+        setDays(saved.weeks[Math.min(savedWeek, saved.weeks.length) - 1] ?? []);
+      }
     } catch {
       // Storage can be unavailable; the saved sample plan still prints.
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client.id]);
 
   const first = client.name.split(" ")[0];
@@ -218,6 +227,7 @@ export function TrainingPlanPrint({
   }
 
   const dates = phaseDates(week, weeks, today);
+  const withRpe = days.some((d) => d.exercises.some((e) => e.rpe));
   const find = (name: string) => library.find((e) => e.name.toLowerCase() === name.toLowerCase());
 
   return (
@@ -246,7 +256,7 @@ export function TrainingPlanPrint({
         />
 
         <p className="mt-5 text-base text-muted">
-          {days.length} training {days.length === 1 ? "day" : "days"} a week, in this order.
+          {weekSummary(days)} a week, in this order.
         </p>
 
         {days.map((day, di) => (
@@ -254,10 +264,27 @@ export function TrainingPlanPrint({
             <h2 id={`print-day-${di}`} className="border-b border-strong pb-1.5 text-lg font-semibold">
               {day.name}
             </h2>
-            {day.exercises.length === 0 ? (
-              <p className="py-3 text-base text-muted">Rest day: no exercises planned.</p>
+            {day.note?.trim() && !isRestDay(day) ? <p className="pt-2 text-base italic text-muted">{day.note}</p> : null}
+            {isRestDay(day) ? (
+              <p className="py-3 text-base text-muted">
+                Rest day{day.note?.trim() ? <span className="text-ink">: {day.note}</span> : ": no training planned."}
+              </p>
+            ) : day.exercises.length === 0 ? (
+              <p className="py-3 text-base text-muted">No exercises planned yet.</p>
             ) : (
-              <table className="w-full text-base">
+              // Fixed widths so the columns line up from one day to the next on paper.
+              <table className="w-full table-fixed text-base">
+                <colgroup>
+                  <col />
+                  <col className="w-[7.5rem]" />
+                  {restLoad ? (
+                    <>
+                      <col className="w-[5rem]" />
+                      <col className="w-[6.5rem]" />
+                    </>
+                  ) : null}
+                  {withRpe ? <col className="w-[6rem]" /> : null}
+                </colgroup>
                 <thead className="text-left text-sm text-muted">
                   <tr>
                     <th scope="col" className="py-2 font-medium">
@@ -276,27 +303,39 @@ export function TrainingPlanPrint({
                         </th>
                       </>
                     ) : null}
+                    {withRpe ? (
+                      <th scope="col" className="whitespace-nowrap py-2 pl-3 text-right font-medium">
+                        Effort
+                      </th>
+                    ) : null}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-line">
                   {day.exercises.map((e, i) => {
                     const lib = find(e.name);
+                    const g = groupInfo(day.exercises)[i] ?? null;
+                    const bySet = !!e.setRows?.length;
                     return (
                       <tr key={`${e.name}-${i}`} className="break-inside-avoid align-top">
                         <td className="py-2 pr-3">
+                          {g ? <span className="tnum mr-1.5 font-mono text-sm font-semibold text-brandInk">{g.letter}{g.position}</span> : null}
                           <span className="font-medium">{e.name}</span>
+                          {g && g.position === 1 ? <span className="ml-2 text-sm text-muted">{g.kind}: do {g.letter}1–{g.letter}{g.size} back to back</span> : null}
+                          {bySet ? <span className="tnum mt-0.5 block font-mono text-sm">{setsSummary(e.setRows ?? [])}</span> : null}
+                          {e.phase ? <span className="ml-2 text-sm text-muted">{PHASE_LABEL[e.phase]}</span> : null}
                           {notes && lib?.cues.length ? <span className="mt-0.5 block text-sm text-muted">{lib.cues.join(" · ")}</span> : null}
                           {demos && lib?.demo ? <span className="mt-0.5 block text-sm text-muted">Demo: open {e.name} in your Arcwell app</span> : null}
                         </td>
                         <td className="tnum whitespace-nowrap py-2 pl-3 text-right font-mono">
-                          {e.sets} × {e.reps}
+                          {bySet ? `${e.sets} sets` : `${e.sets} × ${e.reps}`}
                         </td>
                         {restLoad ? (
                           <>
-                            <td className="tnum whitespace-nowrap py-2 pl-3 text-right font-mono">{restLabel(e.restSec)}</td>
-                            <td className="tnum whitespace-nowrap py-2 pl-3 text-right font-mono">{e.load?.trim() ? e.load : "—"}</td>
+                            <td className="tnum whitespace-nowrap py-2 pl-3 text-right font-mono">{groupRest(g) === "none" ? "None" : restLabel(e.restSec)}</td>
+                            <td className="tnum whitespace-nowrap py-2 pl-3 text-right font-mono">{bySet ? "By set" : e.load?.trim() ? e.load : "—"}</td>
                           </>
                         ) : null}
+                        {withRpe ? <td className="tnum whitespace-nowrap py-2 pl-3 text-right font-mono">{bySet ? "By set" : e.rpe ? rpeLabel(e.rpe) : "—"}</td> : null}
                       </tr>
                     );
                   })}
@@ -306,8 +345,14 @@ export function TrainingPlanPrint({
           </section>
         ))}
 
-        {restLoad && days.some((d) => d.exercises.some((e) => !e.load?.trim())) ? (
+        {days.some((d) => d.exercises.some((e) => e.group)) ? (
+          <p className="mt-4 text-sm text-muted">Exercises with the same letter (A1, A2) are a superset: do one set of each back to back, then rest.</p>
+        ) : null}
+        {restLoad && days.some((d) => d.exercises.some((e) => !e.load?.trim() && !e.setRows?.length)) ? (
           <p className="mt-4 text-sm text-muted">Load “—”: no load set yet. Ask Coach {coach.name} before your first session.</p>
+        ) : null}
+        {withRpe ? (
+          <p className="mt-2 text-sm text-muted">Effort is RPE, from 1 (very easy) to 10 (nothing left). RPE 8 means you could do about 2 more reps.</p>
         ) : null}
 
         <DocFooter coach={coach} today={today}>
@@ -329,6 +374,7 @@ export function DietPlanPrint({
   slots,
   targets,
   dietLine = null,
+  diet = null,
 }: {
   client: PrintClient;
   coach: Coach;
@@ -338,8 +384,11 @@ export function DietPlanPrint({
   targets: { kcal: number; protein: number } | null;
   /** From the client's intake: "Diet: Jain · Allergies: peanuts". Null without an intake. */
   dietLine?: string | null;
+  /** Diet type and allergies from the intake, so swaps never suggest a food they can't eat. */
+  diet?: { type: DietType; allergies: string[] } | null;
 }) {
   const [day, setDay] = useState<DietDay>(SAMPLE_DIET_DAY);
+  const [swaps, setSwaps] = useState(true);
   const [fromBuilder, setFromBuilder] = useState(false);
   const [macros, setMacros] = useState(true);
   const [names, setNames] = useState(true);
@@ -366,6 +415,7 @@ export function DietPlanPrint({
       <Toolbar back="/coach/plans/diet" backLabel="Back to diet plans" source={fromBuilder ? "From your diet builder" : `Sample day: build ${first}'s own day in Diet plans, then download it from there`}>
         <Option label="Include macros" checked={macros} onChange={setMacros} />
         <Option label="Include other food names" checked={names} onChange={setNames} />
+        <Option label="Include swaps" checked={swaps} onChange={setSwaps} />
       </Toolbar>
 
       <article className={article}>
@@ -411,6 +461,11 @@ export function DietPlanPrint({
                         <span className="min-w-0">
                           <span className="font-medium">{f.name}</span>
                           {names && f.aka.length ? <span className="text-sm text-muted"> ({otherNames(f)})</span> : null}
+                          {swaps && foodSwaps(f, foods, diet).length ? (
+                            <span className="block text-sm text-muted">
+                              Or swap for {foodSwaps(f, foods, diet).map((s) => `${s.name} (${s.measure})`).join(" or ")}
+                            </span>
+                          ) : null}
                         </span>
                         <span className="tnum shrink-0 text-right font-mono">
                           {householdMeasure(it.qty, f.measure)}

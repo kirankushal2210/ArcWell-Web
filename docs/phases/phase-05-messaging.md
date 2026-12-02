@@ -1,5 +1,7 @@
 # Phase 5 — Messaging
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** a two-pane inbox that replaces WhatsApp for active clients: threads, photos, files and voice notes.
 **Size:** 5 days · **Depends on:** Phase 3
 

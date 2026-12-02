@@ -1,5 +1,7 @@
 # Phase 10 — White-label workspace
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** Business and Elite coaches serve their workspace on their own domain with their own name and colours.
 **Size:** 5 days · **Depends on:** Phase 9
 
@@ -82,8 +84,8 @@ The phone app keeps the platform brand in this phase; a per-coach store listing 
 
 ### 5.1 Brand
 
-- [ ] Editor for name, logo and two colours with preview.
-- [ ] Fallback to platform branding when unset.
+- [x] Editor for name, logo and two colours with preview.
+- [x] Fallback to platform branding when unset.
 
 ### 5.2 Addresses
 
@@ -93,5 +95,5 @@ The phone app keeps the platform brand in this phase; a per-coach store listing 
 ### 5.3 Surfaces
 
 - [ ] Sign-in, shell, PDFs and emails carry the brand.
-- [ ] Contrast remains accessible after overrides.
+- [x] Contrast remains accessible after overrides.
 

@@ -1,5 +1,7 @@
 # Phase 8 — Library: exercises, videos, foods and recipes
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** the content a coach and client actually use: an exercise library with demos, and an Indian food and recipe database for diet plans.
 **Size:** 8 days · **Depends on:** Phase 6
 

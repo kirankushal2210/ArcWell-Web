@@ -9,7 +9,7 @@ export default function BillingPage() {
   return (
     <>
       <PageTitle title="Plan and billing" sub="Your Arcwell subscription, your client band and your GST invoices" />
-      <Billing tiers={TIERS} currentId="coach" usage={planUsage(CLIENTS, COACH.clientLimit)} nextCharge={COACH.nextCharge} invoices={INVOICES} gstRate={GST_RATE} />
+      <Billing tiers={TIERS} currentId="coach" usage={planUsage(CLIENTS, COACH.clientLimit)} nextCharge={COACH.nextCharge} billing={COACH.billing} invoices={INVOICES} gstRate={GST_RATE} />
     </>
   );
 }

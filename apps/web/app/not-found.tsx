@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { buttonClass } from "@/components/ui";
-import { BrandMark } from "@/components/Sidebar";
+import { BrandMark } from "@/components/BrandMark";
 
 export const metadata = { title: "Page not found — Arcwell" };
 

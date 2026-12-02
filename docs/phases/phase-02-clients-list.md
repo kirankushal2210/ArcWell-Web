@@ -1,5 +1,7 @@
 # Phase 2 — Clients list
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** the coach's home screen: every client, their status and who needs attention, in one sortable table.
 **Size:** 4 days · **Depends on:** Phase 1
 

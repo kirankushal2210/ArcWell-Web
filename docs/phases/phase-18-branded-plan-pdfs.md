@@ -1,5 +1,7 @@
 # Phase 18 — Branded plan PDFs
 
+> **Status (2026-12-01):** see [`docs/status.md`](../status.md) for what is built, what changed in the redesign and what waits for the backend.
+
 **Delivers:** training plans and diet plans export as clean, branded PDFs the coach can send, print or share, like the progress report.
 **Size:** 2 days · **Depends on:** Phase 6 (plans), Phase 8 (diet builder), Phase 10 (branding)
 
@@ -58,6 +60,6 @@ From the plan builder, "Download PDF" produces a one- or two-page plan with the 
 ## 5. WHAT TO BUILD
 
 - [ ] Printable training plan with brand, days, QR demos and footer.
-- [ ] Printable diet plan with household measures, totals and swaps.
-- [ ] Print styles and options.
+- [x] Printable diet plan with household measures, totals and swaps.
+- [x] Print styles and options.
 - [ ] Backend phase: server-rendered PDF attached to messages and emails.

@@ -4,12 +4,26 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Icon, type IconName } from "./icons";
 import { Avatar } from "./ui";
+import { useBrand } from "./Brand";
+import { BrandMark } from "./BrandMark";
+import { brandIsSet, brandName } from "@/lib/brand";
 import type { PlanUsage } from "@/lib/domain";
+import { useVideoReviews } from "./hooks";
 
 type Item = { href: string; label: string; icon: IconName; badge?: number; also?: string[] };
 
-/** Counts shown beside menu items, from the coach's data. */
-export type NavCounts = { checkIns: number; unread: number };
+/**
+ * Counts shown beside menu items, from the coach's data. `videos` are the lift videos waiting for
+ * review; Check-ins counts them too, and drops each one the moment its feedback is sent.
+ */
+export type NavCounts = { checkIns: number; unread: number; videos?: string[] };
+
+/** The counts with lift videos reviewed in this browser taken off. */
+export function useLiveCounts(counts: NavCounts): NavCounts {
+  const [reviews] = useVideoReviews();
+  const waiting = (counts.videos ?? []).filter((id) => !reviews[id]?.reviewedAt).length;
+  return { ...counts, checkIns: counts.checkIns + waiting };
+}
 
 /**
  * Six places, named for the job, the same on the laptop and the phone (2026-11-30 redesign).
@@ -32,30 +46,24 @@ export function isActive(path: string, item: { href: string; also?: string[] }):
   return [item.href, ...(item.also ?? [])].some((h) => path === h || path.startsWith(`${h}/`));
 }
 
-/** The mark: an arc over a bar, a loaded barbell seen side-on. */
-export function BrandMark({ size = 28 }: { size?: number }) {
-  return (
-    <span
-      className="grid shrink-0 place-items-center rounded-lg bg-brand text-onBrand shadow-sm"
-      style={{ width: size, height: size }}
-      aria-hidden
-    >
-      <svg width={size * 0.62} height={size * 0.62} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round">
-        <path d="M4 17a8 8 0 0 1 16 0" />
-        <path d="M3 20h18" />
-      </svg>
-    </span>
-  );
-}
+export { BrandMark } from "./BrandMark";
 
-export function Sidebar({ coach, usage, counts }: { coach: { name: string; email: string; plan: string }; usage: PlanUsage; counts: NavCounts }) {
+export function Sidebar({ coach, usage, counts, branded = false }: { coach: { name: string; email: string; plan: string }; usage: PlanUsage; counts: NavCounts; /** White-label is on this coach's plan. */ branded?: boolean }) {
   const path = usePathname() ?? "/coach";
+  counts = useLiveCounts(counts);
+  const [brand] = useBrand();
+  const own = branded && brandIsSet(brand);
   return (
     <aside className="flex w-[248px] shrink-0 flex-col bg-nav px-3 py-4 text-navText" aria-label="Coach workspace">
       <Link href="/coach/today" className="flex items-center gap-2.5 rounded-lg px-2 py-1 transition-colors duration-[120ms] ease-quiet hover:bg-navRaised">
-        <BrandMark />
+        {own && brand.logo ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={brand.logo} alt="" width={28} height={28} className="h-7 w-7 shrink-0 rounded-lg object-contain" />
+        ) : (
+          <BrandMark />
+        )}
         <span className="min-w-0">
-          <span className="block truncate text-md font-semibold leading-5 tracking-[-0.01em]">Arcwell</span>
+          <span className="block truncate text-md font-semibold leading-5 tracking-[-0.01em]">{own ? brandName(brand) : "Arcwell"}</span>
           <span className="block truncate text-xs leading-4 text-navMuted">Coach workspace</span>
         </span>
       </Link>

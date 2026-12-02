@@ -1,7 +1,8 @@
 // Pure helpers for the printable plan and diet pages (Phase 18). The builders hand their
 // current, possibly unsaved, state to the print tab through sessionStorage under these keys.
 
-import type { Food, PlanDay } from "./data";
+import type { DietType, Food, PlanDay } from "./data";
+import { foodConflict } from "./intake";
 import type { DietItem } from "./domain";
 
 export const PLAN_PRINT_KEY = (clientId: string) => `arcwell.plan-print.${clientId}`;
@@ -21,11 +22,23 @@ export const SAMPLE_DIET_DAY: DietDay = {
 };
 
 /** What the training print tab receives from the plan builder. */
-export type PlanPrintPayload = { days: PlanDay[]; week: number; /** True when the builder had edits not saved yet. */ unsaved: boolean };
+export type PlanPrintPayload = {
+  /** The week open in the builder. */
+  days: PlanDay[];
+  week: number;
+  /** Weeks in the block, when the builder sent it. */
+  weeks?: number;
+  /** True when the builder had edits not saved yet. */
+  unsaved: boolean;
+};
 
 const isExercise = (e: unknown): e is PlanDay["exercises"][number] => {
   const x = e as Record<string, unknown> | null;
-  return !!x && typeof x.name === "string" && typeof x.sets === "number" && typeof x.reps === "string" && typeof x.restSec === "number" && (x.load === undefined || typeof x.load === "string");
+  return !!x && typeof x.name === "string" && typeof x.sets === "number" && typeof x.reps === "string" && typeof x.restSec === "number" && (x.load === undefined || typeof x.load === "string") &&
+    (x.rpe === undefined || (Array.isArray(x.rpe) && x.rpe.length === 2 && x.rpe.every((n) => typeof n === "number"))) &&
+    (x.phase === undefined || x.phase === "primer" || x.phase === "finisher") &&
+    (x.group === undefined || typeof x.group === "string") &&
+    (x.setRows === undefined || (Array.isArray(x.setRows) && x.setRows.every((r) => !!r && typeof (r as { reps?: unknown }).reps === "string")));
 };
 
 /** Reads a handed-over plan, or null when it is missing or not a plan. */
@@ -34,8 +47,8 @@ export function parsePlanPrint(raw: string | null): PlanPrintPayload | null {
   try {
     const v = JSON.parse(raw) as Partial<PlanPrintPayload>;
     if (typeof v.week !== "number" || !Array.isArray(v.days)) return null;
-    const ok = v.days.every((d) => d && typeof d.name === "string" && Array.isArray(d.exercises) && d.exercises.every(isExercise));
-    return ok ? { days: v.days, week: v.week, unsaved: v.unsaved === true } : null;
+    const ok = v.days.every((d) => d && typeof d.name === "string" && (d.kind === undefined || d.kind === "rest") && (d.note === undefined || typeof d.note === "string") && Array.isArray(d.exercises) && d.exercises.every(isExercise));
+    return ok ? { days: v.days, week: v.week, weeks: typeof v.weeks === "number" && v.weeks > 0 ? v.weeks : undefined, unsaved: v.unsaved === true } : null;
   } catch {
     return null;
   }
@@ -85,3 +98,16 @@ export function householdMeasure(qty: number, measure: string): string {
 
 /** A food's other names for the printed line, at most two, e.g. "chapati, phulka". */
 export const otherNames = (f: Food) => f.aka.slice(0, 2).join(", ");
+
+/**
+ * Up to `n` foods the client can swap in for `food` on the printed diet: same food group, close
+ * in calories per household measure (within 30%), and allowed by their diet type and allergies.
+ * Closest calories first. None when nothing fits, rather than a poor match.
+ */
+export function foodSwaps(food: Food, foods: Food[], diet: { type: DietType; allergies: string[] } | null, n = 2): Food[] {
+  const near = (f: Food) => Math.abs(f.kcal - food.kcal) / Math.max(food.kcal, 1);
+  return foods
+    .filter((f) => f.id !== food.id && f.category === food.category && near(f) <= 0.3 && !foodConflict(f, diet))
+    .sort((a, b) => near(a) - near(b))
+    .slice(0, n);
+}

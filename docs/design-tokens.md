@@ -47,7 +47,7 @@ does. Sentence case; no tracked capitals.
 - One red element per screen: the primary action. Selection in filters is dark (ink), not red.
 - **Tabs** (underlined, `components/controls.tsx`) switch sections of a screen; **Pills** (chips)
   filter a list; **SectionNav** links the pages of one area (Plans). Never mix them up.
-- One **Dialog** (`components/controls.tsx`) for every pop-up.
+- One **Dialog** (`components/controls.tsx`) for every pop-up. A pop-up that needs its own frame (photo viewer, shortcut list) uses `useModal`: focus moves in and stays in (Tab cycles), Escape closes, focus returns to the opener. Never put an inline `onClose` in an effect's dependencies; it re-runs on every keystroke.
 - Buttons are 40 px tall, 44 px on touch screens; keyboard hints (`Kbd`) hide on touch.
 - Navigation: Today · Clients · Check-ins · Plans (workouts, diet plans, library) · Messages ·
   Business; Settings with the coach's name. Same names on the phone tab bar.
